@@ -24,6 +24,19 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-06-animated-download-progress-card-and-speed-eta",
+            date = "2026/12/06",
+            category = ChangeCategory.UI,
+            title = "ダウンロード・更新処理の視覚的進捗表示（シマー進捗バー・速度・残り時間・中止ボタン）を大幅強化",
+            summary = "アプリ更新APKダウンロード、都道府県地図・道路ダウンロード、時刻表自動更新、ホーム画面のクイック地図ダウンロードのすべてで処理進行が一目でわかるよう改善しました。①接続中（0%）や検証中も静止して見えない常時回転スピナー＆不定アニメーションバー、および確定進捗時の光沢シマー走査付き太め進捗バー（DownloadProgressCard）を新設。②アプリ更新では処理フェーズ（サーバー接続中→ダウンロード中→APK整合性検証中）、実測速度（MB/s・KB/s）、残り推定時間（ETA）、および「中止」ボタンを追加しました。",
+            modifiedFiles = listOf(
+                "AppUpdateManager.kt",
+                "SettingsScreen.kt",
+                "MainActivity.kt",
+                "AppUpdateManagerTest.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-06-app-update-manager-fallback-cache-auto-resume",
             date = "2026/12/06",
             category = ChangeCategory.FEATURE,

@@ -42,6 +42,15 @@ enum class ApkInstallLaunchResult {
     PERMISSION_SETTINGS_OPENED
 }
 
+data class DownloadProgressSnapshot(
+    val phase: String,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val percent: Int = -1, // -1 = 不定（接続中・準備中）
+    val speedBytesPerSec: Double = 0.0,
+    val etaSeconds: Long? = null
+)
+
 object AppUpdateManager {
     private const val GITHUB_REPO_OWNER = "subsun823-cyber"
     private const val GITHUB_REPO_NAME = "OfflineTransitMap"
@@ -383,21 +392,77 @@ object AppUpdateManager {
     }
 
     /**
+     * 経過時間と転送量からダウンロード速度 (bytes/sec) と残り推定秒数 (ETA) を算出する純粋関数。
+     */
+    internal fun computeSpeedAndEta(
+        downloadedBytes: Long,
+        totalBytes: Long,
+        elapsedMs: Long
+    ): Pair<Double, Long?> {
+        if (downloadedBytes <= 0L || elapsedMs < 350L) return Pair(0.0, null)
+        val speedBps = downloadedBytes * 1000.0 / elapsedMs.toDouble()
+        val etaSec = if (totalBytes > downloadedBytes && speedBps >= 1024.0) {
+            ((totalBytes - downloadedBytes) / speedBps).toLong().coerceAtLeast(1L)
+        } else null
+        return Pair(speedBps, etaSec)
+    }
+
+    /**
+     * 速度と残り時間を読みやすい日本語表記（例: "8.4 MB/s · 残り約 1分05秒"）へ整形する。
+     */
+    internal fun formatSpeedAndEta(speedBytesPerSec: Double, etaSeconds: Long?): String {
+        if (speedBytesPerSec < 1024.0) return ""
+        val speedStr = if (speedBytesPerSec >= 1024.0 * 1024.0) {
+            String.format(Locale.US, "%.1f MB/s", speedBytesPerSec / (1024.0 * 1024.0))
+        } else {
+            String.format(Locale.US, "%.0f KB/s", speedBytesPerSec / 1024.0)
+        }
+        val etaStr = when {
+            etaSeconds == null || etaSeconds <= 0L -> ""
+            etaSeconds < 60L -> " · 残り約 ${etaSeconds}秒"
+            else -> {
+                val m = etaSeconds / 60L
+                val s = etaSeconds % 60L
+                String.format(Locale.US, " · 残り約 %d分%02d秒", m, s)
+            }
+        }
+        return "$speedStr$etaStr"
+    }
+
+    /**
      * APKをダウンロードする（すでに完全なキャッシュが存在する場合は再ダウンロードせず即再利用）。
      */
     suspend fun downloadApk(
         context: Context,
         info: GitHubReleaseInfo,
         onProgress: (percent: Int) -> Unit,
-        onProgressDetail: ((downloadedBytes: Long, totalBytes: Long, percent: Int) -> Unit)? = null
+        onProgressDetail: ((downloadedBytes: Long, totalBytes: Long, percent: Int) -> Unit)? = null,
+        onSnapshot: ((DownloadProgressSnapshot) -> Unit)? = null
     ): AppDownloadResult = withContext(Dispatchers.IO) {
         // 既存キャッシュがサイズ・APKマジックバイト共に完全なら 0 バイトで即再利用
         findCachedValidApk(context, info)?.let { cached ->
             val sz = cached.length()
             onProgress(100)
             onProgressDetail?.invoke(sz, sz, 100)
+            onSnapshot?.invoke(
+                DownloadProgressSnapshot(
+                    phase = "キャッシュ済みAPKを検証完了",
+                    downloadedBytes = sz,
+                    totalBytes = sz,
+                    percent = 100
+                )
+            )
             return@withContext AppDownloadResult.Success(cached, reusedCache = true)
         }
+
+        onSnapshot?.invoke(
+            DownloadProgressSnapshot(
+                phase = "GitHub サーバーへ接続中…",
+                downloadedBytes = 0L,
+                totalBytes = info.apkSize,
+                percent = -1
+            )
+        )
 
         val cacheDir = context.externalCacheDir ?: context.cacheDir
         val updatesDir = File(cacheDir, "updates")
@@ -437,6 +502,14 @@ object AppUpdateManager {
                     }
                     downloadUrl = URL(url, location).toString()
                     redirectCount++
+                    onSnapshot?.invoke(
+                        DownloadProgressSnapshot(
+                            phase = "配布サーバーへ接続中…",
+                            downloadedBytes = 0L,
+                            totalBytes = info.apkSize,
+                            percent = -1
+                        )
+                    )
                     continue
                 }
                 break
@@ -454,7 +527,17 @@ object AppUpdateManager {
             val buffer = ByteArray(32 * 1024)
             var downloadedBytes = 0L
             var lastReportedPercent = -1
-            var lastReportedBytes = 0L
+            var lastReportedAtMs = 0L
+            val startedAtMs = System.currentTimeMillis()
+
+            onSnapshot?.invoke(
+                DownloadProgressSnapshot(
+                    phase = "APKをダウンロード中",
+                    downloadedBytes = 0L,
+                    totalBytes = totalBytes,
+                    percent = 0
+                )
+            )
 
             while (true) {
                 val read = inputStream.read(buffer)
@@ -462,17 +545,37 @@ object AppUpdateManager {
                 outputStream.write(buffer, 0, read)
                 downloadedBytes += read
 
+                val nowMs = System.currentTimeMillis()
                 val percent = if (totalBytes > 0) {
                     ((downloadedBytes * 100) / totalBytes).toInt().coerceIn(0, 99)
                 } else 0
 
-                if (percent != lastReportedPercent || (downloadedBytes - lastReportedBytes) >= 512 * 1024L) {
+                if (percent != lastReportedPercent || (nowMs - lastReportedAtMs) >= 250L) {
                     lastReportedPercent = percent
-                    lastReportedBytes = downloadedBytes
+                    lastReportedAtMs = nowMs
+                    val (speedBps, etaSec) = computeSpeedAndEta(downloadedBytes, totalBytes, nowMs - startedAtMs)
                     onProgress(percent)
                     onProgressDetail?.invoke(downloadedBytes, totalBytes, percent)
+                    onSnapshot?.invoke(
+                        DownloadProgressSnapshot(
+                            phase = "APKをダウンロード中",
+                            downloadedBytes = downloadedBytes,
+                            totalBytes = totalBytes,
+                            percent = percent,
+                            speedBytesPerSec = speedBps,
+                            etaSeconds = etaSec
+                        )
+                    )
                 }
             }
+            onSnapshot?.invoke(
+                DownloadProgressSnapshot(
+                    phase = "APKファイルの整合性を検証中…",
+                    downloadedBytes = downloadedBytes,
+                    totalBytes = totalBytes,
+                    percent = 99
+                )
+            )
             outputStream.flush()
             outputStream.fd.sync()
             outputStream.close()
@@ -506,6 +609,14 @@ object AppUpdateManager {
 
             onProgress(100)
             onProgressDetail?.invoke(destFile.length(), destFile.length(), 100)
+            onSnapshot?.invoke(
+                DownloadProgressSnapshot(
+                    phase = "ダウンロード完了",
+                    downloadedBytes = destFile.length(),
+                    totalBytes = destFile.length(),
+                    percent = 100
+                )
+            )
             AppDownloadResult.Success(destFile, reusedCache = false)
         } catch (e: kotlinx.coroutines.CancellationException) {
             if (tempFile.exists()) tempFile.delete()

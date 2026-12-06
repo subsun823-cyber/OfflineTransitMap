@@ -1545,15 +1545,43 @@ fun MapScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (isQuickDownloadingMap) {
-                            CircularProgressIndicator(
-                                progress = { quickDownloadPercent / 100f },
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp
-                            )
-                            Text(
-                                text = "${pref.name}の地図を取得中… ($quickDownloadPercent%)",
-                                style = MaterialTheme.typography.labelMedium
-                            )
+                            Column(
+                                modifier = Modifier.padding(vertical = 2.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.2.dp
+                                    )
+                                    Text(
+                                        text = if (quickDownloadPercent > 0) {
+                                            "${pref.name}の地図を取得中… ($quickDownloadPercent%)"
+                                        } else {
+                                            "${pref.name}の地図へ接続中…"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                if (quickDownloadPercent > 0) {
+                                    androidx.compose.material3.LinearProgressIndicator(
+                                        progress = { quickDownloadPercent / 100f },
+                                        modifier = Modifier
+                                            .width(190.dp)
+                                            .height(5.dp)
+                                    )
+                                } else {
+                                    androidx.compose.material3.LinearProgressIndicator(
+                                        modifier = Modifier
+                                            .width(190.dp)
+                                            .height(5.dp)
+                                    )
+                                }
+                            }
                         } else {
                             Text(
                                 text = "${pref.name}の地図をダウンロード",

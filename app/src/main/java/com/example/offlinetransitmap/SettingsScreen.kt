@@ -3,8 +3,15 @@ package com.example.offlinetransitmap
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -56,8 +63,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -125,6 +136,8 @@ fun SettingsScreen(
     var isDownloadingAppUpdate by remember { mutableStateOf(false) }
     var appUpdateProgressPercent by remember { mutableStateOf(0) }
     var appUpdateProgressDetail by remember { mutableStateOf<String?>(null) }
+    var appUpdateSnapshot by remember { mutableStateOf<DownloadProgressSnapshot?>(null) }
+    var appUpdateDownloadJob by remember { mutableStateOf<Job?>(null) }
     var pendingInstallApkFile by remember { mutableStateOf<File?>(null) }
     var showChangelogDialog by remember { mutableStateOf(false) }
 
@@ -803,10 +816,11 @@ fun SettingsScreen(
                                     }
                                     SettingNote(statusText)
                                     if (isMapDownloading) {
-                                        Spacer(Modifier.height(2.dp))
-                                        LinearProgressIndicator(
-                                            progress = { mapDownloadPercent / 100f },
-                                            modifier = Modifier.fillMaxWidth()
+                                        Spacer(Modifier.height(6.dp))
+                                        DownloadProgressCard(
+                                            title = "${pref.name}の地図をダウンロード中",
+                                            percent = if (mapDownloadPercent > 0) mapDownloadPercent else -1,
+                                            subtitleLeft = if (mapDownloadPercent > 0) "オフライン地図タイルを取得しています" else "配布サーバーへ接続中…"
                                         )
                                     }
                                 }
@@ -886,10 +900,11 @@ fun SettingsScreen(
                                     }
                                     SettingNote(roadText)
                                     if (isRoadDownloading) {
-                                        Spacer(Modifier.height(2.dp))
-                                        LinearProgressIndicator(
-                                            progress = { roadDownloadPercent / 100f },
-                                            modifier = Modifier.fillMaxWidth()
+                                        Spacer(Modifier.height(6.dp))
+                                        DownloadProgressCard(
+                                            title = "${pref.name}の道路データを取得・生成中",
+                                            percent = if (roadDownloadPercent > 0) roadDownloadPercent else -1,
+                                            subtitleLeft = if (roadDownloadPercent > 0) "徒歩・自転車ナビ用の道路グラフを構築中" else "データ準備・接続中…"
                                         )
                                     }
                                 }
@@ -1079,6 +1094,13 @@ fun SettingsScreen(
                             },
                             enabled = !isCheckingAppUpdate && !isDownloadingAppUpdate
                         ) {
+                            if (isCheckingAppUpdate) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
                             Text(if (isCheckingAppUpdate) "確認中…" else "最新版を確認")
                         }
 
@@ -1088,57 +1110,81 @@ fun SettingsScreen(
                             }
                             Button(
                                 onClick = {
-                                    scope.launch {
+                                    appUpdateDownloadJob?.cancel()
+                                    appUpdateDownloadJob = scope.launch {
                                         isDownloadingAppUpdate = true
                                         appUpdateProgressPercent = 0
                                         appUpdateProgressDetail = null
+                                        appUpdateSnapshot = DownloadProgressSnapshot(
+                                            phase = if (hasCachedApk) "キャッシュ済みAPKを確認中…" else "GitHub サーバーへ接続中…",
+                                            totalBytes = release.apkSize,
+                                            percent = -1
+                                        )
                                         appUpdateCheckStatus = if (hasCachedApk) {
                                             "ダウンロード済みのAPK（${release.apkFileName}）を検証中…"
                                         } else {
                                             "最新APK（${release.apkFileName}）をダウンロード中…"
                                         }
-                                        val dlResult = AppUpdateManager.downloadApk(
-                                            context = context,
-                                            info = release,
-                                            onProgress = { pct -> appUpdateProgressPercent = pct },
-                                            onProgressDetail = { dl, tot, pct ->
-                                                appUpdateProgressDetail = AppUpdateManager.formatDownloadProgressMb(dl, tot, pct)
-                                            }
-                                        )
-                                        when (dlResult) {
-                                            is AppDownloadResult.Success -> {
-                                                try {
-                                                    when (AppUpdateManager.launchApkInstall(context, dlResult.apkFile)) {
-                                                        ApkInstallLaunchResult.INSTALLER_LAUNCHED -> {
-                                                            pendingInstallApkFile = null
-                                                            appUpdateCheckStatus = if (dlResult.reusedCache) {
-                                                                "キャッシュ済みAPKでインストーラーを起動しました。"
-                                                            } else {
-                                                                "ダウンロード完了。インストーラーを起動しました。"
+                                        try {
+                                            val dlResult = AppUpdateManager.downloadApk(
+                                                context = context,
+                                                info = release,
+                                                onProgress = { pct -> appUpdateProgressPercent = pct },
+                                                onProgressDetail = { dl, tot, pct ->
+                                                    appUpdateProgressDetail = AppUpdateManager.formatDownloadProgressMb(dl, tot, pct)
+                                                },
+                                                onSnapshot = { snap ->
+                                                    appUpdateSnapshot = snap
+                                                }
+                                            )
+                                            when (dlResult) {
+                                                is AppDownloadResult.Success -> {
+                                                    try {
+                                                        when (AppUpdateManager.launchApkInstall(context, dlResult.apkFile)) {
+                                                            ApkInstallLaunchResult.INSTALLER_LAUNCHED -> {
+                                                                pendingInstallApkFile = null
+                                                                appUpdateCheckStatus = if (dlResult.reusedCache) {
+                                                                    "キャッシュ済みAPKでインストーラーを起動しました。"
+                                                                } else {
+                                                                    "ダウンロード完了。インストーラーを起動しました。"
+                                                                }
+                                                            }
+                                                            ApkInstallLaunchResult.PERMISSION_SETTINGS_OPENED -> {
+                                                                pendingInstallApkFile = dlResult.apkFile
+                                                                appUpdateCheckStatus = "「この提供元のアプリを許可」をONにして戻ると、自動でインストールを開始します。"
                                                             }
                                                         }
-                                                        ApkInstallLaunchResult.PERMISSION_SETTINGS_OPENED -> {
-                                                            pendingInstallApkFile = dlResult.apkFile
-                                                            appUpdateCheckStatus = "「この提供元のアプリを許可」をONにして戻ると、自動でインストールを開始します。"
-                                                        }
+                                                    } catch (e: Exception) {
+                                                        appUpdateCheckStatus = "インストーラーの起動に失敗しました: ${e.localizedMessage ?: e.message}"
                                                     }
-                                                } catch (e: Exception) {
-                                                    appUpdateCheckStatus = "インストーラーの起動に失敗しました: ${e.localizedMessage ?: e.message}"
+                                                }
+                                                is AppDownloadResult.Failure -> {
+                                                    appUpdateCheckStatus = "ダウンロード失敗: ${dlResult.message}"
                                                 }
                                             }
-                                            is AppDownloadResult.Failure -> {
-                                                appUpdateCheckStatus = "ダウンロード失敗: ${dlResult.message}"
-                                            }
+                                        } catch (_: kotlinx.coroutines.CancellationException) {
+                                            appUpdateCheckStatus = "ダウンロードを中止しました。"
+                                        } finally {
+                                            appUpdateProgressDetail = null
+                                            appUpdateSnapshot = null
+                                            appUpdateDownloadJob = null
+                                            isDownloadingAppUpdate = false
                                         }
-                                        appUpdateProgressDetail = null
-                                        isDownloadingAppUpdate = false
                                     }
                                 },
                                 enabled = !isDownloadingAppUpdate
                             ) {
+                                if (isDownloadingAppUpdate) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                }
                                 Text(
                                     when {
-                                        isDownloadingAppUpdate -> "ダウンロード中…"
+                                        isDownloadingAppUpdate -> "取得中…"
                                         hasCachedApk -> "ダウンロード済みをインストール"
                                         else -> "更新をインストール"
                                     }
@@ -1147,16 +1193,37 @@ fun SettingsScreen(
                         }
                     }
 
-                    if (isDownloadingAppUpdate && appUpdateProgressPercent in 1..99) {
-                        Spacer(Modifier.height(8.dp))
-                        LinearProgressIndicator(
-                            progress = { appUpdateProgressPercent / 100f },
-                            modifier = Modifier.fillMaxWidth()
+                    if (isCheckingAppUpdate) {
+                        Spacer(Modifier.height(10.dp))
+                        DownloadProgressCard(
+                            title = "GitHub の最新リリースを確認中…",
+                            percent = -1,
+                            subtitleLeft = "APK付き最新バージョンを照会しています"
                         )
-                        appUpdateProgressDetail?.let { detail ->
-                            Spacer(Modifier.height(4.dp))
-                            SettingNote(detail)
+                    }
+
+                    if (isDownloadingAppUpdate) {
+                        Spacer(Modifier.height(10.dp))
+                        val snap = appUpdateSnapshot
+                        val leftText = if (snap != null && snap.downloadedBytes > 0L) {
+                            AppUpdateManager.formatDownloadProgressMb(
+                                snap.downloadedBytes,
+                                snap.totalBytes,
+                                snap.percent.coerceAtLeast(0)
+                            )
+                        } else {
+                            appUpdateProgressDetail ?: "サーバー応答を待機しています…"
                         }
+                        val rightText = if (snap != null) {
+                            AppUpdateManager.formatSpeedAndEta(snap.speedBytesPerSec, snap.etaSeconds)
+                        } else ""
+                        DownloadProgressCard(
+                            title = snap?.phase ?: "APKをダウンロード中…",
+                            percent = snap?.percent ?: if (appUpdateProgressPercent > 0) appUpdateProgressPercent else -1,
+                            subtitleLeft = leftText,
+                            subtitleRight = rightText,
+                            onCancel = { appUpdateDownloadJob?.cancel() }
+                        )
                     }
 
                     appUpdateCheckStatus?.let { status ->
@@ -1524,7 +1591,24 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         enabled = !isCheckingOrUpdating
                     ) {
+                        if (isCheckingOrUpdating) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
                         Text(if (isCheckingOrUpdating && availableUpdate == null) "確認・更新中…" else "最新ダイヤ・ODPT配布元を確認・自動更新")
+                    }
+
+                    if (isCheckingOrUpdating) {
+                        Spacer(Modifier.height(8.dp))
+                        DownloadProgressCard(
+                            title = "時刻表・ダイヤデータを更新中",
+                            percent = if (updateProgressPercent > 0) updateProgressPercent else -1,
+                            subtitleLeft = updateStatusMessage ?: "最新データを確認しています…"
+                        )
                     }
 
                     Spacer(Modifier.height(6.dp))
@@ -2860,5 +2944,173 @@ private fun SettingSwitch(title: String, detail: String, checked: Boolean, onCha
             checked = checked,
             onCheckedChange = null
         )
+    }
+}
+
+/**
+ * ダウンロード・更新処理が進行中であることを一目で伝えるアニメーション付き進捗カード。
+ * - 左側に常時回転するスピナー（0%接続中・検証中でも静止して見えない）
+ * - 太めの角丸バー＋なめらかな進捗アニメーション＋光沢シマー走査
+ * - MB進捗・転送速度（MB/s）・残り推定時間（ETA）・キャンセル操作に対応
+ */
+@Composable
+private fun DownloadProgressCard(
+    title: String,
+    percent: Int, // -1 または 0 の場合は接続中・準備中の不定アニメーションバーを表示
+    subtitleLeft: String = "",
+    subtitleRight: String = "",
+    onCancel: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+    val isDeterminate = percent in 1..100
+    val animatedProgress by animateFloatAsState(
+        targetValue = (percent.coerceIn(0, 100) / 100f),
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "dl_progress"
+    )
+    val shimmerTransition = rememberInfiniteTransition(label = "dl_shimmer")
+    val shimmerPhase by shimmerTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1250, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "dl_shimmer_phase"
+    )
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = cs.primaryContainer.copy(alpha = 0.34f),
+        border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.28f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.2.dp,
+                        color = cs.primary
+                    )
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = cs.primary
+                    ) {
+                        Text(
+                            text = if (isDeterminate) "$percent%" else "処理中",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = cs.onPrimary,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                    if (onCancel != null) {
+                        TextButton(
+                            onClick = onCancel,
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            modifier = Modifier.height(26.dp)
+                        ) {
+                            Text("中止", style = MaterialTheme.typography.labelSmall, color = cs.error)
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            if (isDeterminate) {
+                // 確定進捗バー＋走査シマー光沢（動いていることが一目でわかる）
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(cs.surfaceVariant)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(animatedProgress.coerceIn(0.02f, 1f))
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    colorStops = arrayOf(
+                                        0f to cs.primary,
+                                        (shimmerPhase - 0.18f).coerceIn(0f, 1f) to cs.primary,
+                                        shimmerPhase.coerceIn(0f, 1f) to cs.primary.copy(alpha = 0.55f),
+                                        (shimmerPhase + 0.18f).coerceIn(0f, 1f) to cs.primary,
+                                        1f to cs.primary
+                                    )
+                                )
+                            )
+                    )
+                }
+            } else {
+                // 0% 接続中・準備中も必ず流れる不定アニメーションバーを表示
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp)),
+                    color = cs.primary,
+                    trackColor = cs.surfaceVariant
+                )
+            }
+
+            if (subtitleLeft.isNotBlank() || subtitleRight.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = subtitleLeft,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (subtitleRight.isNotBlank()) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = subtitleRight,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = cs.primary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
     }
 }

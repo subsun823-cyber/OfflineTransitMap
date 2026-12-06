@@ -112,6 +112,17 @@ class AppUpdateManagerTest {
             "150.0 MB / 690.0 MB (22%)",
             AppUpdateManager.formatDownloadProgressMb(150L * 1024L * 1024L, 690L * 1024L * 1024L, 22)
         )
+
+        val (speedBps, etaSec) = AppUpdateManager.computeSpeedAndEta(
+            downloadedBytes = 100L * 1024L * 1024L,
+            totalBytes = 700L * 1024L * 1024L,
+            elapsedMs = 10_000L
+        )
+        assertEquals(10.0 * 1024.0 * 1024.0, speedBps, 1024.0)
+        assertEquals(60L, etaSec)
+        assertEquals("10.0 MB/s · 残り約 1分00秒", AppUpdateManager.formatSpeedAndEta(speedBps, etaSec))
+        assertEquals("512 KB/s · 残り約 45秒", AppUpdateManager.formatSpeedAndEta(512.0 * 1024.0, 45L))
+        assertEquals("", AppUpdateManager.formatSpeedAndEta(0.0, null))
     }
 
     @Test
