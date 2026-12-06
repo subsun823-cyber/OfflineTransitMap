@@ -24,6 +24,17 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-06-release-v1-2-1-and-prepare-script",
+            date = "2026/12/06",
+            category = ChangeCategory.FEATURE,
+            title = "アプリバージョンを v1.2.1（versionCode 4）へ更新＋ワンコマンドリリース準備スクリプト同梱",
+            summary = "アップデータ強化とダウンロード進捗UI刷新を配信するため versionCode を 3 → 4、versionName を 1.2 → 1.2.1 へ引き上げました。あわせて今後の細かなパッチ配信を1行で行える PowerShell スクリプト（tools/prepare_release.ps1）を同梱しました。",
+            modifiedFiles = listOf(
+                "app/build.gradle.kts",
+                "tools/prepare_release.ps1"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-06-animated-download-progress-card-and-speed-eta",
             date = "2026/12/06",
             category = ChangeCategory.UI,
