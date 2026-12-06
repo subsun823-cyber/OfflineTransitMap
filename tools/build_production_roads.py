@@ -163,8 +163,9 @@ for zxy, data in all_tiles(src):
         box = (0.0, 0.0, float(extent), float(extent))
         for r in tile.get('roads', {}).get('features', []):
             props = r.get('properties', {})
-            k = props.get('kind', '')
-            kd = props.get('kind_detail', '')
+            # Protomaps v4 ('kind'/'kind_detail') と Protomaps v3 ('pmap:kind'/'pmap:kind_detail') の両方に対応
+            k = props.get('kind') or props.get('pmap:kind') or ''
+            kd = props.get('kind_detail') or props.get('pmap:kind_detail') or ''
             
             # 高速道路除外
             if k == 'highway' or kd in ['motorway', 'motorway_link']:
@@ -211,6 +212,8 @@ for zxy, data in all_tiles(src):
 
 t1 = time.time()
 print(f"Loaded {len(raw_lines)} road lines from {tile_count} tiles in {t1-t0:.2f}s")
+if len(raw_lines) == 0:
+    raise RuntimeError(f"ERROR: 0 road lines extracted from {src_path}! Check tile zoom levels and kind/pmap:kind schema.")
 
 # 空間スナップ（7m以内の近接ノードを統合）
 SNAP_DIST = 7.0

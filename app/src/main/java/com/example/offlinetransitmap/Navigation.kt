@@ -78,6 +78,62 @@ object NavigationState {
     var guidance by mutableStateOf<Guidance?>(null)
     var remainingPath by mutableStateOf<List<Pair<Double, Double>>?>(null)
     var isRerouting by mutableStateOf(false) // ルート再探索中フラグ
+    var batterySaverMode by mutableStateOf(false)
+    var isAppForeground by mutableStateOf(true)
+}
+
+/**
+ * ナビ中の状態（徒歩/自転車/乗車待ち/電車バス乗車/静止/バックグラウンド/省電力モード）に応じた
+ * 適応型 GPS 測位間隔・タイマー周期プロファイル。
+ */
+internal data class NavGpsProfile(
+    val gpsMinTimeMs: Long,
+    val gpsMinDistanceM: Float,
+    val networkMinTimeMs: Long,
+    val networkMinDistanceM: Float,
+    val tickerIntervalMs: Long
+)
+
+internal fun resolveNavGpsProfile(
+    kind: GuidanceKind?,
+    isStationary: Boolean,
+    isTrainOrBus: Boolean,
+    batterySaverMode: Boolean,
+    isAppForeground: Boolean = true
+): NavGpsProfile {
+    val base = when {
+        kind == GuidanceKind.WAIT -> if (batterySaverMode) {
+            NavGpsProfile(15_000L, 40f, 45_000L, 80f, 8_000L)
+        } else {
+            NavGpsProfile(10_000L, 25f, 30_000L, 50f, 5_000L)
+        }
+        kind == GuidanceKind.RIDE || isTrainOrBus -> if (batterySaverMode) {
+            NavGpsProfile(5_000L, 25f, 45_000L, 80f, 3_000L)
+        } else {
+            NavGpsProfile(3_000L, 15f, 30_000L, 50f, 2_000L)
+        }
+        isStationary -> if (batterySaverMode) {
+            NavGpsProfile(8_000L, 12f, 60_000L, 100f, 8_000L)
+        } else {
+            NavGpsProfile(5_000L, 8f, 30_000L, 50f, 5_000L)
+        }
+        kind == GuidanceKind.BICYCLE -> if (batterySaverMode) {
+            NavGpsProfile(3_000L, 6f, 45_000L, 80f, 5_000L)
+        } else {
+            NavGpsProfile(1_500L, 3f, 30_000L, 50f, 3_000L)
+        }
+        else -> if (batterySaverMode) {
+            NavGpsProfile(4_000L, 6f, 45_000L, 80f, 5_000L)
+        } else {
+            NavGpsProfile(2_000L, 3f, 30_000L, 50f, 3_000L)
+        }
+    }
+    if (isAppForeground) return base
+    return base.copy(
+        gpsMinTimeMs = maxOf(base.gpsMinTimeMs, if (isTrainOrBus || kind == GuidanceKind.RIDE) 5_000L else 3_000L),
+        gpsMinDistanceM = maxOf(base.gpsMinDistanceM, if (isTrainOrBus || kind == GuidanceKind.RIDE) 25f else 5f),
+        tickerIntervalMs = maxOf(base.tickerIntervalMs, 4_000L)
+    )
 }
 
 fun calcBearing(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
@@ -360,7 +416,7 @@ fun computeInitialGuidance(itin: Itinerary, travelMode: TravelMode, location: Lo
     if (busIdx.isEmpty()) {
         val destPoint = legs.lastOrNull()?.path?.lastOrNull()
         val destName = legs.lastOrNull()?.toName ?: "目的地"
-        val isBike = travelMode == TravelMode.BICYCLE || itin.routeKey == "bike_direct" || legs.any { it.lineName == "自転車" }
+        val isBike = travelMode == TravelMode.BICYCLE || itin.routeKey.startsWith("bike_direct") || legs.any { it.lineName == "自転車" }
         val fullPath = legs.flatMap { it.path }
 
         if (location != null && fullPath.size >= 2) {
@@ -472,9 +528,13 @@ fun computeInitialGuidance(itin: Itinerary, travelMode: TravelMode, location: Lo
         )
     }
 
-    val curLeg = legs[busIdx.first()]
+    val activeTransitPos = busIdx.indexOfFirst { idx ->
+        val l = legs[idx]
+        l.arrTime == null || now.isBefore(l.arrTime)
+    }.let { if (it >= 0) it else 0 }
+    val curLeg = legs[busIdx[activeTransitPos]]
     val dep = curLeg.depTime ?: now
-    val head = "${curLeg.lineName} ${if (curLeg.trainType.isBlank()) "" else curLeg.trainType + " "}${curLeg.headsign}行き"
+    val head = "${curLeg.lineName} ${if (curLeg.trainType.isBlank()) "" else curLeg.trainType + " "}${YamanoteHeadsignResolver.formatHeadsignForDisplay(curLeg.headsign)}"
     val boardPoint = curLeg.path.firstOrNull()
     val d: Int? = if (location != null && boardPoint != null) {
         val r = FloatArray(1)
@@ -482,9 +542,18 @@ fun computeInitialGuidance(itin: Itinerary, travelMode: TravelMode, location: Lo
         r[0].toInt()
     } else null
 
+    val isTransferNow = activeTransitPos > 0 && now.isBefore(dep)
+    val prevLeg = if (isTransferNow) legs[busIdx[activeTransitPos - 1]] else null
+
     return Guidance(
-        kind = GuidanceKind.WAIT,
-        title = "${curLeg.fromName}で乗車待ち",
+        kind = if (now.isBefore(dep)) GuidanceKind.WAIT else GuidanceKind.RIDE,
+        title = if (isTransferNow && prevLeg != null) {
+            "乗換: ${prevLeg.toName} ➔ ${curLeg.lineName}"
+        } else if (now.isBefore(dep)) {
+            "${curLeg.fromName}で乗車待ち"
+        } else {
+            "${curLeg.toName}で降車"
+        },
         subtitle = "${hm(dep)}発 $head",
         distanceMeters = d,
         targetLat = boardPoint?.first,
@@ -504,7 +573,7 @@ object NavigationController {
             Toast.makeText(context, "過去の経路ではナビを開始できません", Toast.LENGTH_LONG).show()
             return
         }
-        val effectiveMode = if (itin.routeKey == "bike_direct" || itin.legs.any { it.lineName == "自転車" }) {
+        val effectiveMode = if (itin.routeKey.startsWith("bike_direct") || itin.legs.any { it.lineName == "自転車" }) {
             TravelMode.BICYCLE
         } else {
             travelMode
@@ -543,6 +612,7 @@ object NavigationController {
         NavigationState.active = false
         NavigationState.guidance = null
         NavigationState.remainingPath = null
+        TransitDeadReckoningEngine.reset()
     }
 }
 
@@ -563,12 +633,70 @@ class NavigationService : Service() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private val bgExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    @Volatile private var isServiceDestroyed = false
     private var route: Itinerary? = null
     private var lastLocation: Location? = null
     private val firedAlerts = HashSet<String>()
     private val finished = HashSet<Int>()
     private var lastRerouteTimeMs = 0L
     private var isReroutingInProgress = false
+    // 電力最適化: 適応型GPSプロファイル・通知IPC重複排除・パス再生成抑制
+    private var activeGpsProfile: NavGpsProfile? = null
+    private var lastGpsReconfigMs = 0L
+    private var lastMoveLat = Double.NaN
+    private var lastMoveLon = Double.NaN
+    private var lastMoveTimeMs = 0L
+    private var lastConquestLat = Double.NaN
+    private var lastConquestLon = Double.NaN
+    private var lastStatusTitle: String? = null
+    private var lastStatusText: String? = null
+    private var lastStatusNotifyMs = 0L
+    private var cachedFullPathRoute: Itinerary? = null
+    private var cachedFullPath: List<Pair<Double, Double>> = emptyList()
+    private var lastRemainingHeadLat = Double.NaN
+    private var lastRemainingHeadLon = Double.NaN
+    private var lastRemainingSize = -1
+
+    private fun getCachedFullPath(r: Itinerary): List<Pair<Double, Double>> {
+        if (cachedFullPathRoute === r && cachedFullPath.isNotEmpty()) return cachedFullPath
+        val built = r.legs.flatMap { it.path }
+        cachedFullPathRoute = r
+        cachedFullPath = built
+        return built
+    }
+
+    private fun updateGuidanceIfChanged(g: Guidance) {
+        if (NavigationState.guidance != g) {
+            NavigationState.guidance = g
+        }
+    }
+
+    private fun updateRemainingPathIfNeeded(path: List<Pair<Double, Double>>, force: Boolean = false) {
+        if (force || NavigationState.remainingPath == null || path.isEmpty()) {
+            NavigationState.remainingPath = path
+            val h = path.firstOrNull()
+            lastRemainingHeadLat = h?.first ?: Double.NaN
+            lastRemainingHeadLon = h?.second ?: Double.NaN
+            lastRemainingSize = path.size
+            return
+        }
+        val head = path.first()
+        val movedEnough = lastRemainingHeadLat.isNaN() ||
+            calcDistanceMeters(lastRemainingHeadLat, lastRemainingHeadLon, head.first, head.second) >= 15
+        val sizeChangedEnough = kotlin.math.abs(path.size - lastRemainingSize) >= 2
+        if (movedEnough || sizeChangedEnough) {
+            NavigationState.remainingPath = path
+            lastRemainingHeadLat = head.first
+            lastRemainingHeadLon = head.second
+            lastRemainingSize = path.size
+        }
+    }
+
+    private fun isCurrentlyStationary(nowMs: Long): Boolean {
+        if (lastMoveTimeMs == 0L) return false
+        return (nowMs - lastMoveTimeMs) >= 15_000L
+    }
 
     // ルート離脱時のオートリルート（非同期で最短・最適ルートを再探索）
     private fun triggerReroute(
@@ -580,7 +708,7 @@ class NavigationService : Service() {
         currentItin: Itinerary,
         legIndexToUpdate: Int = 0
     ) {
-        if (isReroutingInProgress) return
+        if (isReroutingInProgress || isServiceDestroyed) return
         val nowMs = System.currentTimeMillis()
         // 連続リルート防止（クールダウン 4秒）
         if (nowMs - lastRerouteTimeMs < 4000L) return
@@ -588,8 +716,9 @@ class NavigationService : Service() {
         isReroutingInProgress = true
         NavigationState.isRerouting = true
 
-        Thread {
+        bgExecutor.execute {
             try {
+                if (isServiceDestroyed) return@execute
                 val router = RoadRouter.open(applicationContext)
                 val mode = if (isBike) TravelMode.BICYCLE else TravelMode.WALK
                 val roadRes = router?.route(curLat, curLon, destPoint.first, destPoint.second, mode)
@@ -598,6 +727,7 @@ class NavigationService : Service() {
                     isReroutingInProgress = false
                     NavigationState.isRerouting = false
                     lastRerouteTimeMs = System.currentTimeMillis()
+                    if (isServiceDestroyed || !NavigationState.active || route !== currentItin) return@post
 
                     if (roadRes != null && roadRes.path.size >= 2) {
                         val modeLabel = if (isBike) "自転車" else "徒歩"
@@ -618,14 +748,19 @@ class NavigationService : Service() {
                             newLegs.add(updatedLeg)
                         }
                         val now = LocalDateTime.now()
+                        val preservedKey = if (newLegs.size == 1 && currentItin.routeKey.isBlank()) {
+                            if (isBike) "bike_direct" else "walk_direct"
+                        } else {
+                            currentItin.routeKey
+                        }
                         val updatedItin = currentItin.copy(
                             legs = newLegs,
                             arrival = if (newLegs.size == 1) now.plusMinutes(roadRes.durationMinutes.toLong()) else currentItin.arrival,
-                            routeKey = if (isBike) "bike_direct" else "walk_direct"
+                            routeKey = preservedKey
                         )
                         route = updatedItin
                         NavigationState.itinerary = updatedItin
-                        NavigationState.remainingPath = roadRes.path
+                        updateRemainingPathIfNeeded(roadRes.path, force = true)
 
                         // ユーザーへの通知とトースト
                         val alertKey = "reroute_${System.currentTimeMillis() / 15000L}"
@@ -642,19 +777,88 @@ class NavigationService : Service() {
                     NavigationState.isRerouting = false
                 }
             }
-        }.start()
+        }
     }
 
-    // 10秒ごとに状況を見直す(位置が更新されたときにも見直す)
+    // 現在乗車中（または乗車案内中）の公共交通レグ（電車・バス）を取得
+    private fun getCurrentActiveTransitLeg(): RouteLeg? {
+        val r = route ?: return null
+        val legs = r.legs
+        val busIdx = legs.indices.filter { !legs[it].isWalk && legs[it].depTime != null && legs[it].arrTime != null && legs[it].lineName != "自転車" }
+        for (i in busIdx) {
+            if (!finished.contains(i)) {
+                return legs[i]
+            }
+        }
+        return null
+    }
+
+    // 状況を見直すタイマー（状態・省電力モード・フォアグラウンド有無に応じた適応周期）
     private val ticker = object : Runnable {
         override fun run() {
+            val now = LocalDateTime.now()
+            val curTransitLeg = getCurrentActiveTransitLeg()
+            val isRidingTransit = curTransitLeg != null && !curTransitLeg.isWalk &&
+                (curTransitLeg.depTime == null || !now.isBefore(curTransitLeg.depTime))
+            if (curTransitLeg != null && !curTransitLeg.isWalk) {
+                // 武蔵野線・京王線・地下鉄などのトンネル・地下区間対応: GPS途絶時は線路幾何・ダイヤ・加減速プロファイルによる自律航法ステップを実行
+                val drLocation = TransitDeadReckoningEngine.step(curTransitLeg, now)
+                if (drLocation != null) {
+                    lastLocation = drLocation
+                    NavigationState.location = drLocation
+                }
+            }
             evaluate()
-            handler.postDelayed(this, TICK_MS)
+            val desiredProfile = resolveNavGpsProfile(
+                kind = NavigationState.guidance?.kind,
+                isStationary = isCurrentlyStationary(System.currentTimeMillis()),
+                isTrainOrBus = isRidingTransit,
+                batterySaverMode = NavigationState.batterySaverMode,
+                isAppForeground = NavigationState.isAppForeground
+            )
+            maybeUpdateGpsProfile(desiredProfile)
+            handler.postDelayed(this, desiredProfile.tickerIntervalMs)
         }
     }
 
     private val listener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
+            val nowMs = System.currentTimeMillis()
+            val lat = location.latitude
+            val lon = location.longitude
+            val acc = location.accuracy
+
+            // 移動・静止判定を更新（8m以上移動または0.6m/s以上で移動中と判定）
+            val movedFromAnchor = lastMoveLat.isNaN() ||
+                calcDistanceMeters(lastMoveLat, lastMoveLon, lat, lon) >= 8
+            if (movedFromAnchor || (location.hasSpeed() && location.speed >= 0.6f)) {
+                lastMoveLat = lat
+                lastMoveLon = lon
+                lastMoveTimeMs = nowMs
+            }
+
+            val curTransitLeg = getCurrentActiveTransitLeg()
+            TransitDeadReckoningEngine.onRealGpsReceived(location, curTransitLeg)
+            val lineHint = curTransitLeg?.lineName
+            val typeHint = curTransitLeg?.trainType
+            if (acc <= 120f && (lastConquestLat.isNaN() || calcDistanceMeters(lastConquestLat, lastConquestLon, lat, lon) >= 80)) {
+                lastConquestLat = lat
+                lastConquestLon = lon
+                runCatching {
+                    bgExecutor.execute {
+                        runCatching {
+                            ConquestRepository.recordGpsPoint(
+                                context = applicationContext,
+                                lat = lat,
+                                lon = lon,
+                                accuracyMeters = acc,
+                                activeLineHint = lineHint,
+                                activeTrainTypeHint = typeHint
+                            )
+                        }
+                    }
+                }
+            }
             lastLocation = location
             NavigationState.location = location
             evaluate()
@@ -671,25 +875,42 @@ class NavigationService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         try {
-            if (intent?.action == ACTION_STOP) {
+            isServiceDestroyed = false
+            runCatching { createChannels() }
+            if (intent?.action == ACTION_STOP || NavigationState.itinerary == null) {
+                // startForegroundService で起動された直後の ForegroundServiceDidNotStartInTimeException を防止
+                val stopNotif = runCatching { buildStatus("ナビゲーション終了", "案内を終了しています") }.getOrNull()
+                if (stopNotif != null) startAsForeground(stopNotif)
                 stopSelf()
                 return START_NOT_STICKY
             }
-            val itin = NavigationState.itinerary
-            if (itin == null) {
+            val itin = NavigationState.itinerary ?: run {
                 stopSelf()
                 return START_NOT_STICKY
             }
             route = itin
             firedAlerts.clear()
             finished.clear()
-            runCatching { createChannels() }
-            val isBike = NavigationState.travelMode == TravelMode.BICYCLE || itin.routeKey == "bike_direct" || itin.legs.any { it.lineName == "自転車" }
+            activeGpsProfile = null
+            lastGpsReconfigMs = 0L
+            lastMoveLat = Double.NaN
+            lastMoveLon = Double.NaN
+            lastMoveTimeMs = System.currentTimeMillis()
+            lastStatusTitle = null
+            lastStatusText = null
+            lastStatusNotifyMs = 0L
+            cachedFullPathRoute = null
+            cachedFullPath = emptyList()
+            lastRemainingHeadLat = Double.NaN
+            lastRemainingHeadLon = Double.NaN
+            lastRemainingSize = -1
+            val isBike = NavigationState.travelMode == TravelMode.BICYCLE || itin.routeKey.startsWith("bike_direct") || itin.legs.any { it.lineName == "自転車" }
             val destName = itin.legs.lastOrNull()?.toName ?: "目的地"
             val statusTitle = if (isBike) "自転車で${destName}へ" else "徒歩で${destName}へ"
             val initialNotif = runCatching { buildStatus(statusTitle, "案内を開始しました") }.getOrNull()
-            if (initialNotif != null) {
-                startAsForeground(initialNotif)
+            if (initialNotif != null && !startAsForeground(initialNotif)) {
+                stopSelf()
+                return START_NOT_STICKY
             }
             requestLocation()
             runCatching { evaluate() }
@@ -703,32 +924,32 @@ class NavigationService : Service() {
     }
 
     override fun onDestroy() {
+        isServiceDestroyed = true
         handler.removeCallbacks(ticker)
+        runCatching { bgExecutor.shutdownNow() }
         runCatching {
             (getSystemService(Context.LOCATION_SERVICE) as? LocationManager)?.removeUpdates(listener)
         }
         dismissAlert()
+        TransitDeadReckoningEngine.reset()
         NavigationState.isRerouting = false
         NavigationState.active = false
         super.onDestroy()
     }
 
-    private fun startAsForeground(n: Notification) {
+    private fun startAsForeground(n: Notification): Boolean {
         if (Build.VERSION.SDK_INT >= 29) {
             val success = runCatching {
                 startForeground(NOTIF_STATUS, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
             }.isSuccess
-            if (!success) {
-                // FOREGROUND_SERVICE_TYPE_LOCATION で失敗した場合、標準ForegroundServiceにフォールバック
-                runCatching {
-                    startForeground(NOTIF_STATUS, n)
-                }
-            }
-        } else {
-            runCatching {
+            if (success) return true
+            return runCatching {
                 startForeground(NOTIF_STATUS, n)
-            }
+            }.isSuccess
         }
+        return runCatching {
+            startForeground(NOTIF_STATUS, n)
+        }.isSuccess
     }
 
     private fun createChannels() {
@@ -744,36 +965,78 @@ class NavigationService : Service() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun requestLocation() {
+    private fun applyGpsProfile(profile: NavGpsProfile, seedLastKnown: Boolean) {
         val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
         val hasFine = ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val hasCoarse = ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
         if (!hasFine && !hasCoarse) return
 
         try {
+            runCatching { lm.removeUpdates(listener) }
             if (hasFine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 runCatching {
                     lm.requestLocationUpdates(
-                        LocationManager.GPS_PROVIDER, 3000L, 3f, listener, Looper.getMainLooper()
+                        LocationManager.GPS_PROVIDER,
+                        profile.gpsMinTimeMs,
+                        profile.gpsMinDistanceM,
+                        listener,
+                        Looper.getMainLooper()
                     )
                 }
             }
             if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 runCatching {
                     lm.requestLocationUpdates(
-                        LocationManager.NETWORK_PROVIDER, 10000L, 20f, listener, Looper.getMainLooper()
+                        LocationManager.NETWORK_PROVIDER,
+                        profile.networkMinTimeMs,
+                        profile.networkMinDistanceM,
+                        listener,
+                        Looper.getMainLooper()
                     )
                 }
             }
-            // 最後に取得した位置があれば、最初の位置として使う
-            for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
-                val l = runCatching { lm.getLastKnownLocation(p) }.getOrNull()
-                if (l != null && (lastLocation == null || l.time > lastLocation!!.time)) lastLocation = l
+            activeGpsProfile = profile
+            lastGpsReconfigMs = System.currentTimeMillis()
+            if (seedLastKnown) {
+                for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+                    val l = runCatching { lm.getLastKnownLocation(p) }.getOrNull()
+                    if (l != null && (lastLocation == null || l.time > lastLocation!!.time)) lastLocation = l
+                }
+                NavigationState.location = lastLocation
             }
-            NavigationState.location = lastLocation
         } catch (e: Exception) {
             // プロバイダや権限の例外でサービス全体を落とさない
         }
+    }
+
+    private fun maybeUpdateGpsProfile(desired: NavGpsProfile) {
+        val cur = activeGpsProfile
+        if (cur != null &&
+            cur.gpsMinTimeMs == desired.gpsMinTimeMs &&
+            cur.gpsMinDistanceM == desired.gpsMinDistanceM &&
+            cur.networkMinTimeMs == desired.networkMinTimeMs
+        ) {
+            return
+        }
+        val nowMs = System.currentTimeMillis()
+        // 高頻度モードへ戻すときは即座に適用し、省電力モードへの降格は8秒のヒステリシスを設ける
+        val isUpgrading = cur != null && desired.gpsMinTimeMs < cur.gpsMinTimeMs
+        if (!isUpgrading && cur != null && (nowMs - lastGpsReconfigMs) < 8_000L) {
+            return
+        }
+        applyGpsProfile(desired, seedLastKnown = false)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun requestLocation() {
+        val initProfile = resolveNavGpsProfile(
+            kind = NavigationState.guidance?.kind,
+            isStationary = false,
+            isTrainOrBus = getCurrentActiveTransitLeg() != null,
+            batterySaverMode = NavigationState.batterySaverMode,
+            isAppForeground = NavigationState.isAppForeground
+        )
+        applyGpsProfile(initProfile, seedLastKnown = true)
     }
 
     private fun openAppIntent(): PendingIntent = PendingIntent.getActivity(
@@ -804,6 +1067,13 @@ class NavigationService : Service() {
     }
 
     private fun showStatus(title: String, text: String) {
+        val nowMs = System.currentTimeMillis()
+        // 同一内容の通知IPC連打を完全抑止（タイトル変更は即時、距離などの小変更は3秒以上あけて更新）
+        if (title == lastStatusTitle && text == lastStatusText) return
+        if (title == lastStatusTitle && (nowMs - lastStatusNotifyMs) < 3_000L) return
+        lastStatusTitle = title
+        lastStatusText = text
+        lastStatusNotifyMs = nowMs
         runCatching {
             getSystemService(NotificationManager::class.java)?.notify(NOTIF_STATUS, buildStatus(title, text))
         }
@@ -901,7 +1171,7 @@ class NavigationService : Service() {
             alert(
                 "transfer_$pos",
                 "乗換: ${next.fromName}",
-                "$walkText${depText}発 ${next.lineName} ${next.headsign}行き$platform に乗ります"
+                "$walkText${depText}発 ${next.lineName} ${YamanoteHeadsignResolver.formatHeadsignForDisplay(next.headsign)}$platform に乗ります"
             )
         }
     }
@@ -922,9 +1192,9 @@ class NavigationService : Service() {
                 return
             }
             val d = distanceTo(destPoint)
-            val isBike = NavigationState.travelMode == TravelMode.BICYCLE || r.routeKey == "bike_direct" || legs.any { it.lineName == "自転車" }
+            val isBike = NavigationState.travelMode == TravelMode.BICYCLE || r.routeKey.startsWith("bike_direct") || legs.any { it.lineName == "自転車" }
             val modeKind = if (isBike) GuidanceKind.BICYCLE else GuidanceKind.WALK
-            val fullPath = legs.flatMap { it.path }
+            val fullPath = getCachedFullPath(r)
 
             if (lastLocation != null && fullPath.size >= 2) {
                 val curLat = lastLocation!!.latitude
@@ -938,10 +1208,10 @@ class NavigationService : Service() {
                     isBike = isBike,
                     scheduledArrival = r.arrival
                 )
-                NavigationState.remainingPath = roadInfo.remainingPath
+                updateRemainingPathIfNeeded(roadInfo.remainingPath)
 
-                // 到着判定
-                if (roadInfo.totalRemainingMeters <= ARRIVE_WALK_M || (d != null && d <= ARRIVE_WALK_M) || now.isAfter(r.arrival.plusMinutes(10))) {
+                // 到着判定（GPS稼働中は距離ベースで判定し、予定時刻超過だけで勝手に終了しない）
+                if (roadInfo.totalRemainingMeters <= ARRIVE_WALK_M || (d != null && d <= ARRIVE_WALK_M)) {
                     alert("arrive", "到着しました", "${destName}に到着しました")
                     stopSelf()
                     return
@@ -971,7 +1241,7 @@ class NavigationService : Service() {
                 val title = if (NavigationState.isRerouting) "ルートを再探索中..." else roadInfo.title
                 val subtitle = if (NavigationState.isRerouting) "最適なルートを計算しています" else roadInfo.subtitle
 
-                NavigationState.guidance = Guidance(
+                updateGuidanceIfChanged(Guidance(
                     kind = modeKind,
                     title = title,
                     subtitle = subtitle,
@@ -983,13 +1253,13 @@ class NavigationService : Service() {
                     arrival = roadInfo.arrivalTime,
                     maneuver = if (NavigationState.isRerouting) ManeuverType.STRAIGHT else roadInfo.maneuver,
                     remainingRoadMeters = roadInfo.totalRemainingMeters
-                )
+                ))
                 showStatus(title, "$subtitle (残り${distShort(roadInfo.totalRemainingMeters)})")
                 return
             }
 
-            // 位置情報取得前等のフォールバック
-            if ((d != null && d <= ARRIVE_WALK_M) || now.isAfter(r.arrival.plusMinutes(10))) {
+            // 位置情報取得前等のフォールバック（大幅超過時のみ自動終了）
+            if ((d != null && d <= ARRIVE_WALK_M) || (lastLocation == null && now.isAfter(r.arrival.plusMinutes(60)))) {
                 alert("arrive", "到着しました", "${destName}に到着しました")
                 stopSelf()
                 return
@@ -1022,10 +1292,10 @@ class NavigationService : Service() {
             val leg = legs[i]
             val dep = leg.depTime
             val arr = leg.arrTime
-            val isBus = leg.lineName.contains("バス") || leg.operatorLabel.contains("バス")
+            val isBus = isBusTransitLeg(leg)
             val near = dep != null && now.isAfter(dep) &&
                     (distanceTo(leg.path.lastOrNull()) ?: Int.MAX_VALUE) <= ARRIVE_M
-            val delayAllowanceMin = if (isBus) 15L else 3L
+            val delayAllowanceMin = if (isBus) 25L else 20L
             val timeOver = arr != null && now.isAfter(arr.plusMinutes(delayAllowanceMin))
             if (near || timeOver) {
                 finished.add(i)
@@ -1074,10 +1344,10 @@ class NavigationService : Service() {
                     isBike = isBike,
                     scheduledArrival = r.arrival
                 )
-                NavigationState.remainingPath = roadInfo.remainingPath
+                updateRemainingPathIfNeeded(roadInfo.remainingPath)
 
-                // 到着判定
-                if (roadInfo.totalRemainingMeters <= ARRIVE_WALK_M || (d != null && d <= ARRIVE_WALK_M) || now.isAfter(r.arrival.plusMinutes(10))) {
+                // 到着判定（GPS稼働中は距離ベースで判定）
+                if (roadInfo.totalRemainingMeters <= ARRIVE_WALK_M || (d != null && d <= ARRIVE_WALK_M)) {
                     alert("arrive", "到着しました", "${tail.toName}に到着しました")
                     stopSelf()
                     return
@@ -1107,7 +1377,7 @@ class NavigationService : Service() {
                 val title = if (NavigationState.isRerouting) "ルートを再探索中..." else roadInfo.title
                 val subtitle = if (NavigationState.isRerouting) "最適なルートを計算しています" else roadInfo.subtitle
 
-                NavigationState.guidance = Guidance(
+                updateGuidanceIfChanged(Guidance(
                     kind = modeKind,
                     title = title,
                     subtitle = subtitle,
@@ -1119,12 +1389,12 @@ class NavigationService : Service() {
                     arrival = roadInfo.arrivalTime,
                     maneuver = if (NavigationState.isRerouting) ManeuverType.STRAIGHT else roadInfo.maneuver,
                     remainingRoadMeters = roadInfo.totalRemainingMeters
-                )
+                ))
                 showStatus(title, "$subtitle (残り${distShort(roadInfo.totalRemainingMeters)})")
                 return
             }
 
-            if ((d != null && d <= ARRIVE_WALK_M) || now.isAfter(r.arrival.plusMinutes(10))) {
+            if ((d != null && d <= ARRIVE_WALK_M) || (lastLocation == null && now.isAfter(r.arrival.plusMinutes(60)))) {
                 alert("arrive", "到着しました", "${tail.toName}(目的地)に到着しました")
                 stopSelf()
                 return
@@ -1150,7 +1420,7 @@ class NavigationService : Service() {
         val leg = legs[busIdx[cur]]
         val dep = leg.depTime ?: return
         val arr = leg.arrTime ?: return
-        val head = "${leg.lineName} ${if (leg.trainType.isBlank()) "" else leg.trainType + " "}${leg.headsign}行き"
+        val head = "${leg.lineName} ${if (leg.trainType.isBlank()) "" else leg.trainType + " "}${YamanoteHeadsignResolver.formatHeadsignForDisplay(leg.headsign)}"
         val boardPoint = leg.path.firstOrNull()
         val alightPoint = leg.path.lastOrNull()
 
@@ -1166,13 +1436,23 @@ class NavigationService : Service() {
                 alert("board5_$cur", "乗車まであと${minutesCeil(sec)}分", "${hm(dep)}発 $head / ${leg.fromName}$platform")
             }
 
-            val walkLegIndex = if (cur == 0) legs.indexOfFirst { it.isWalk } else busIdx[cur] - 1
+            val walkLegIndex = if (cur == 0) {
+                if (legs.firstOrNull()?.isWalk == true) 0 else -1
+            } else {
+                val prevIdx = busIdx[cur] - 1
+                if (prevIdx >= 0 && legs[prevIdx].isWalk) prevIdx else -1
+            }
             val walkLeg = if (walkLegIndex >= 0) legs.getOrNull(walkLegIndex) else null
             val isBike = NavigationState.travelMode == TravelMode.BICYCLE || walkLeg?.lineName == "自転車"
             val modeKind = if (isBike) GuidanceKind.BICYCLE else GuidanceKind.WALK
 
-            // 駅まで離れており、駅へのアクセスパスが存在する場合はターンバイターン道路案内
-            if (boardPoint != null && boardDist != null && boardDist > APPROACH_M) {
+            // 駅構内・隣接駅での乗換移動判定（cur > 0 かつ 徒歩移動が800m以内の駅乗換時は通常道路画面に戻さずLCD構内立体乗換モードを維持）
+            val isStationTransfer = cur > 0 &&
+                    (walkLeg == null || !walkLeg.isWalk || walkLeg.walkMeters <= 800) &&
+                    (boardDist == null || boardDist <= 850)
+
+            // 最初の乗車駅まで離れており（または800m超の長距離徒歩連絡で）、駅へのアクセスパスが存在する場合はターンバイターン道路案内
+            if (!isStationTransfer && boardPoint != null && boardDist != null && boardDist > APPROACH_M) {
                 if (lastLocation != null && walkLeg != null && walkLeg.isWalk && walkLeg.path.size >= 2) {
                     val curLat = lastLocation!!.latitude
                     val curLon = lastLocation!!.longitude
@@ -1186,7 +1466,7 @@ class NavigationService : Service() {
                         scheduledArrival = dep
                     )
                     val forwardTransitPaths = legs.subList(busIdx[cur], legs.size).flatMap { it.path }
-                    NavigationState.remainingPath = roadInfo.remainingPath + forwardTransitPaths
+                    updateRemainingPathIfNeeded(roadInfo.remainingPath + forwardTransitPaths)
 
                     // 駅へのアプローチ中に離脱した場合のリルート
                     if (roadInfo.isOffCourse) {
@@ -1248,6 +1528,23 @@ class NavigationService : Service() {
                     maneuver = ManeuverType.STRAIGHT,
                     remainingRoadMeters = boardDist
                 )
+            } else if (isStationTransfer) {
+                // 駅構内・隣接駅での乗換移動＆乗車待ち（TrainLCDモニターで駅立体構造図＆乗換ルートを表示）
+                val prevLeg = legs[busIdx[cur - 1]]
+                NavigationState.remainingPath = legs.subList(if (walkLegIndex >= 0) walkLegIndex else busIdx[cur], legs.size).flatMap { it.path }
+                NavigationState.guidance = Guidance(
+                    kind = GuidanceKind.WAIT,
+                    title = "乗換: ${prevLeg.toName} ➔ ${leg.lineName}",
+                    subtitle = "${hm(dep)}発 $head$platform · あと${minutesCeil(sec)}分",
+                    distanceMeters = boardDist,
+                    targetLat = boardPoint?.first,
+                    targetLon = boardPoint?.second,
+                    next = "その後、${leg.toName}で降車(${hm(arr)}着)",
+                    remainingMinutes = remaining,
+                    arrival = r.arrival,
+                    maneuver = ManeuverType.STRAIGHT,
+                    remainingRoadMeters = walkLeg?.walkMeters ?: boardDist
+                )
             } else {
                 // 駅ホームまたは乗り場に到着（乗車待ち）
                 NavigationState.remainingPath = legs.subList(busIdx[cur], legs.size).flatMap { it.path }
@@ -1272,7 +1569,29 @@ class NavigationService : Service() {
             // 乗っている間
             val sec = Duration.between(now, arr).seconds
             val toDist = distanceTo(alightPoint)
-            if ((toDist != null && toDist <= NEAR_M) || sec <= 120) {
+            val isBusLeg = isBusTransitLeg(leg)
+            val busState = if (isBusLeg) {
+                resolveBusMonitorState(
+                    busLeg = leg,
+                    location = lastLocation,
+                    now = now,
+                    isRiding = true
+                )
+            } else null
+
+            if (busState != null) {
+                if (busState.isAlightNext) {
+                    // バス最大の乗越し防止機能：1つ前の停留所を通過した直後に降車ボタン案内アラートを発火
+                    val nextDistLabel = busState.distanceToNextStopMeters?.let { "約${distShort(it)}・" } ?: ""
+                    alert(
+                        "bus_buzzer_$cur",
+                        "次で降車！降車ボタンを押してください",
+                        "次は ${busState.alightingStopName} です（${nextDistLabel}${hm(busState.estimatedAlightTime)}着予定）"
+                    )
+                } else if ((toDist != null && toDist <= NEAR_M) || sec <= 120) {
+                    alert("near_$cur", "まもなく${leg.toName}", "降りる準備をしてください(${hm(arr)}着予定)")
+                }
+            } else if ((toDist != null && toDist <= NEAR_M) || sec <= 120) {
                 alert("near_$cur", "まもなく${leg.toName}", "降りる準備をしてください(${hm(arr)}着予定)")
             }
 
@@ -1286,22 +1605,43 @@ class NavigationService : Service() {
                 rideRemaining.add(Pair(curLat, curLon))
                 rideRemaining.addAll(leg.path.subList(nextIdx, leg.path.size))
                 val afterRidePaths = legs.subList(busIdx[cur] + 1, legs.size).flatMap { it.path }
-                NavigationState.remainingPath = rideRemaining + afterRidePaths
+                updateRemainingPathIfNeeded(rideRemaining + afterRidePaths)
             } else {
-                NavigationState.remainingPath = legs.subList(busIdx[cur], legs.size).flatMap { it.path }
+                updateRemainingPathIfNeeded(legs.subList(busIdx[cur], legs.size).flatMap { it.path })
             }
 
-            NavigationState.guidance = Guidance(
-                GuidanceKind.RIDE, "${leg.toName}で降車",
-                "${hm(arr)}着予定 · あと${minutesCeil(sec)}分 · $head",
-                toDist, alightPoint?.first, alightPoint?.second,
-                afterRideText(cur, busIdx, r), remaining, r.arrival
-            )
-            showStatus(
-                "乗車中: ${leg.toName}まで",
-                "${hm(arr)}着予定(あと${minutesCeil(sec)}分)" +
-                        (if (toDist != null) " · 約${distShort(toDist)}" else "") + " · $head"
-            )
+            if (busState != null) {
+                val busTitle = if (busState.isAlightNext) {
+                    "次で降車: ${busState.alightingStopName}"
+                } else {
+                    "次は ${busState.nextStopName}（あと${busState.stopsUntilAlight}停）"
+                }
+                val busLabel = busState.routeNumber.ifBlank { leg.lineName }
+                val busSubtitle = "降車: ${busState.alightingStopName} (${hm(busState.estimatedAlightTime)}着 · あと${busState.etaToAlightMinutes}分) · $busLabel"
+                updateGuidanceIfChanged(Guidance(
+                    GuidanceKind.RIDE, busTitle, busSubtitle,
+                    busState.distanceToNextStopMeters ?: toDist,
+                    alightPoint?.first, alightPoint?.second,
+                    afterRideText(cur, busIdx, r), remaining, r.arrival
+                ))
+                showStatus(
+                    if (busState.isAlightNext) "次で降車: ${busState.alightingStopName}（降車ボタンを押してください）"
+                    else "バス乗車中: 次は${busState.nextStopName}（降車まであと${busState.stopsUntilAlight}停）",
+                    "${hm(busState.estimatedAlightTime)}着予定(あと${busState.etaToAlightMinutes}分) · $busLabel"
+                )
+            } else {
+                updateGuidanceIfChanged(Guidance(
+                    GuidanceKind.RIDE, "${leg.toName}で降車",
+                    "${hm(arr)}着予定 · あと${minutesCeil(sec)}分 · $head",
+                    toDist, alightPoint?.first, alightPoint?.second,
+                    afterRideText(cur, busIdx, r), remaining, r.arrival
+                ))
+                showStatus(
+                    "乗車中: ${leg.toName}まで",
+                    "${hm(arr)}着予定(あと${minutesCeil(sec)}分)" +
+                            (if (toDist != null) " · 約${distShort(toDist)}" else "") + " · $head"
+                )
+            }
         }
     }
 }

@@ -12,6 +12,7 @@ internal fun railStationIcon(operators: Set<String>): String {
             .replace("株式会社", "")
     }.filter { it.isNotEmpty() }.toSet()
     val jrEastNames = setOf("jr東日本", "東日本旅客鉄道", "jreast", "eastjapanrailwaycompany", "odptoperatorjreast")
+    val jrCentralNames = setOf("jr東海", "東海旅客鉄道", "jrcentral", "centraljapanrailwaycompany", "odptoperatorjrcentral")
     val tokyoMetroNames = setOf("東京メトロ", "東京地下鉄", "tokyometro", "tokyometrocoltd", "tokyosubway", "odptoperatortokyometro")
     val toeiNames = setOf("東京都交通局", "都営地下鉄", "都営", "東京都", "toei", "toeisubway", "odptoperatortoei")
     val seibuNames = setOf("西武鉄道", "西武", "seibu", "seiburailway", "seiburailwaycoltd", "odptoperatorseibu")
@@ -19,12 +20,24 @@ internal fun railStationIcon(operators: Set<String>): String {
     val tokyuNames = setOf("東急電鉄", "東急", "tokyu", "tokyurailway", "tokyucorporation", "tokyucorp", "tokyocorporation", "tokyocorp", "odptoperatortokyu")
 
     val hasJrEast = names.any { it in jrEastNames }
+    val hasJrCentral = names.any { it in jrCentralNames }
     val hasTokyoMetro = names.any { it in tokyoMetroNames }
     val hasToei = names.any { it in toeiNames }
     val hasSeibu = names.any { it in seibuNames }
     val hasTobu = names.any { it in tobuNames }
     val hasTokyu = names.any { it in tokyuNames }
-    val hasOtherPrivate = names.any { it !in jrEastNames && it !in tokyoMetroNames && it !in toeiNames && it !in seibuNames && it !in tobuNames && it !in tokyuNames }
+    val hasOtherPrivate = names.any {
+        it !in jrEastNames && it !in jrCentralNames && it !in tokyoMetroNames &&
+            it !in toeiNames && it !in seibuNames && it !in tobuNames && it !in tokyuNames
+    }
+
+    // JR東海単独駅（函南〜豊橋等）および JR東日本＋JR東海の境界駅（熱海駅等）はオレンジJR東海仕様アイコンを適用
+    if (hasJrCentral && !hasTokyoMetro && !hasToei && !hasSeibu && !hasTobu && !hasTokyu) {
+        return when {
+            hasJrEast -> "station-jr-east-central"
+            else -> "station-jr-central"
+        }
+    }
 
     val categories = mutableListOf<String>()
     if (hasJrEast) categories.add("jr")

@@ -1,0 +1,25 @@
+{
+  "prefix": "JR_CHUO_EXT:",
+  "sourceSha256": "14c8ecfb403be49b6de94993c9d2755889de51422607234ce86311946220946c",
+  "feedVersion": "202610301934",
+  "startDate": 20260314,
+  "endDate": 20270312,
+  "note": "JR東日本 中央本線・中央快速線直通（東京〜高尾〜大月〜甲府）全43駅・種別別全停車駅実ダイヤ収録",
+  "counts": {
+    "meta": 1,
+    "feeds": 1,
+    "stations": 43,
+    "stops": 43,
+    "routes": 2,
+    "trips": 413,
+    "stop_times": 5533,
+    "calendar": 2,
+    "calendar_dates": 0,
+    "fares": 0,
+    "station_operators": 43,
+    "app_data": 2
+  },
+  "stationGroups": 43,
+  "size": 524288,
+  "sha256": "14c8ecfb403be49b6de94993c9d2755889de51422607234ce86311946220946c"
+}

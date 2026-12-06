@@ -73,4 +73,21 @@ class DataFileIOTest {
             DataFileIO.download("http://127.0.0.1:1/file", target(), content.size.toLong(), hash) {}
         }
     }
+
+    @Test fun commitCleansUpTargetAuxiliaryJournalAndWalFiles() {
+        val target = target()
+        val journal = File(target.path + "-journal").apply { writeText("stale journal") }
+        val wal = File(target.path + "-wal").apply { writeText("stale wal") }
+        val shm = File(target.path + "-shm").apply { writeText("stale shm") }
+        val staged = DataFileIO.stage(content.inputStream(), target, content.size.toLong(), hash)
+        val stagedWal = File(staged.path + "-wal").apply { writeText("temp wal") }
+
+        DataFileIO.commit(staged, target)
+
+        assertArrayEquals(content, target.readBytes())
+        assertFalse("コミット時に古いjournalファイルが消去されること", journal.exists())
+        assertFalse("コミット時に古いwalファイルが消去されること", wal.exists())
+        assertFalse("コミット時に古いshmファイルが消去されること", shm.exists())
+        assertFalse("コミット時にstagedの一時walファイルが消去されること", stagedWal.exists())
+    }
 }

@@ -53,4 +53,21 @@ class OfflineDataSetupTest {
         val result = OfflineDataSetup.checkFastReadyFiles(mapFile, dbFile)
         assertFalse("未コミットのWALファイルが存在する場合はfalseになること", result)
     }
+
+    @Test
+    fun testCheckFastReadyFilesWithActiveJournalFile() {
+        val mapFile = tempFolder.newFile("tokyo.pmtiles").apply {
+            writeBytes(ByteArray(2048))
+        }
+        val dbFile = tempFolder.newFile("timetable.db").apply {
+            writeBytes(ByteArray(4096))
+        }
+        // ロールバックジャーナルファイルが存在しサイズがある場合
+        val journalFile = File(dbFile.path + "-journal").apply {
+            writeBytes(ByteArray(512))
+        }
+
+        val result = OfflineDataSetup.checkFastReadyFiles(mapFile, dbFile)
+        assertFalse("未完了のジャーナルファイルが存在する場合はfalseになること", result)
+    }
 }

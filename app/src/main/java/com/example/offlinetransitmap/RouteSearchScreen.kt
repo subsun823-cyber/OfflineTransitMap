@@ -112,7 +112,7 @@ fun RouteSearchScreen(
 
     var showDate by remember { mutableStateOf(false) }
     var showTime by remember { mutableStateOf(false) }
-    val range = remember { searcher.validityRange() }
+    val range = remember { runCatching { searcher.validityRange() }.getOrNull() }
 
     // 画面を開いたとき: 駅データを読み込み、(最初の1回だけ)現在地に最も近い停留所を出発地にする
     LaunchedEffect(Unit) {
@@ -139,10 +139,10 @@ fun RouteSearchScreen(
             state.searchKey = null
             return@LaunchedEffect
         }
-        val key = "${o.id}|${d.id}|${state.departAt}"
+        val at = state.departAt ?: LocalDateTime.now()
+        val key = "${o.id}|${d.id}|${at.toLocalDate()}T${at.hour}:${at.minute}"
         if (key == state.searchKey) return@LaunchedEffect
         state.searching = true
-        val at = state.departAt ?: LocalDateTime.now()
         val result = withContext(Dispatchers.Default) {
             searcher.findRoutes(o.id, d.id, at)
         }
@@ -227,10 +227,10 @@ fun RouteSearchScreen(
                 TextButton(onClick = { showDate = true }) { Text(dateText(base.toLocalDate())) }
                 TextButton(onClick = { showTime = true }) { Text(hm(base)) }
                 if (state.departAt != null) {
-                    TextButton(onClick = { state.departAt = null }) { Text("いま") }
+                    TextButton(onClick = { state.departAt = null }) { Text("現在") }
                 } else {
                     Text(
-                        "(いま)",
+                        "(現在)",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -239,7 +239,7 @@ fun RouteSearchScreen(
             val day = base.toLocalDate()
             if (range != null && (day.isBefore(range.first) || day.isAfter(range.second))) {
                 Text(
-                    "この日は時刻表のデータの範囲外です(${ymdText(range.first)}〜${ymdText(range.second)})",
+                    "選択した日付は収録期間外です（${ymdText(range.first)}〜${ymdText(range.second)}）",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error
                 )
@@ -279,7 +279,7 @@ fun RouteSearchScreen(
                 )
             } else if (all.isEmpty()) {
                 Text(
-                    "経路が見つかりませんでした。\n(保存された時刻表の範囲で、徒歩300m以内の乗換・出発から6時間以内で検索しています。時刻や日付を変えると見つかることがあります)",
+                    "経路が見つかりませんでした。時刻や日付を変えてお試しください。",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(8.dp)
                 )
@@ -314,7 +314,7 @@ fun RouteSearchScreen(
                     }
                     item {
                         Text(
-                            "カードをタップすると、地図に経路を表示します。料金は大人・普通運賃の合計です（JR線の電車特定区間・山手線内・通算運賃の自動計算に対応。IC割引・小児運賃は含みません）。",
+                            "カードをタップすると地図に経路を表示します。運賃は大人・普通運賃の目安です。",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 8.dp)

@@ -657,12 +657,12 @@ object KantoPrefectures {
         // 東京都は初期から roads.db が同梱されている場合も包含
         if (info.id == "tokyo") {
             val file = getRoadFile(context, info)
-            if (file.exists() && file.isFile && file.length() > 1024) return true
+            if (file.exists() && file.isFile && RoadDownloadManager.hasValidRoadGraphData(file)) return true
             val defaultRoads = File(context.getExternalFilesDir("roads") ?: context.filesDir, "roads.db")
-            if (defaultRoads.exists() && defaultRoads.length() > 1024) return true
+            if (defaultRoads.exists() && RoadDownloadManager.hasValidRoadGraphData(defaultRoads)) return true
         }
         val file = getRoadFile(context, info)
-        return file.exists() && file.isFile && file.length() >= 1024
+        return file.exists() && file.isFile && RoadDownloadManager.hasValidRoadGraphData(file)
     }
 
     fun getRoadDownloadedList(context: Context): List<PrefectureMapInfo> =

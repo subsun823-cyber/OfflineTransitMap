@@ -89,10 +89,7 @@ fun NearbyCrossingsDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("🚥", fontSize = 22.sp)
-                    Text("踏切ロケハン & 路線制覇", style = MaterialTheme.typography.titleLarge)
-                }
+                Text("踏切一覧", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Default.Close, contentDescription = "閉じる")
                 }
@@ -100,7 +97,6 @@ fun NearbyCrossingsDialog(
         },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // タブ切り替え（路線別制覇 / 周辺踏切）
                 TabRow(
                     selectedTabIndex = selectedTab,
                     modifier = Modifier.fillMaxWidth()
@@ -108,25 +104,42 @@ fun NearbyCrossingsDialog(
                     Tab(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
-                        text = { Text("🏆 路線別制覇", fontWeight = FontWeight.Bold) }
+                        text = { Text("路線別", fontWeight = FontWeight.SemiBold) }
                     )
                     Tab(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
-                        text = { Text("📍 周辺踏切", fontWeight = FontWeight.Bold) }
+                        text = { Text("周辺の踏切", fontWeight = FontWeight.SemiBold) }
                     )
                 }
 
                 Spacer(Modifier.height(8.dp))
 
-                if (isLoading) {
-                    Box(modifier = Modifier.fillMaxWidth().height(240.dp), contentAlignment = Alignment.Center) {
+                if (selectedTab == 1) {
+                    // 検索欄は読み込み中もアンマウントしない（入力中フォーカス・日本語IMEの消失を防止）
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("踏切名で検索 (例: 中里, 王子)") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+
+                if (isLoading && ((selectedTab == 0 && conquestStats == null) || (selectedTab == 1 && crossingList.isEmpty()))) {
+                    Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }
                 } else if (selectedTab == 0) {
                     // --- タブ 0: 路線別制覇 ---
                     val stats = conquestStats
-                    if (stats != null) {
+                    if (stats == null) {
+                        Box(modifier = Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
+                            Text("踏切データが見つかりませんでした", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -145,7 +158,7 @@ fun NearbyCrossingsDialog(
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(
-                                            text = "関東踏切 総合制覇率",
+                                            text = "訪問状況",
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onPrimaryContainer
@@ -160,13 +173,13 @@ fun NearbyCrossingsDialog(
                                     Spacer(Modifier.height(6.dp))
                                     LinearProgressIndicator(
                                         progress = { stats.progressRatio },
-                                        modifier = Modifier.fillMaxWidth().height(8.dp),
-                                        color = Color(0xFF2E7D32),
+                                        modifier = Modifier.fillMaxWidth().height(6.dp),
+                                        color = MaterialTheme.colorScheme.primary,
                                         trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.2f)
                                     )
                                     Spacer(Modifier.height(4.dp))
                                     Text(
-                                        text = "全 ${stats.lineCount} 路線中、踏切を訪問したらチェックをつけて制覇を目指そう！",
+                                        text = "全 ${stats.lineCount} 路線の訪問済み踏切を記録できます。",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                                     )
@@ -310,17 +323,6 @@ fun NearbyCrossingsDialog(
                 } else {
                     // --- タブ 1: 周辺踏切 & 検索 ---
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = { Text("踏切名で検索 (例: 中里, 王子)") },
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Spacer(Modifier.height(8.dp))
-
                         if (crossingList.isEmpty()) {
                             Box(modifier = Modifier.fillMaxWidth().height(150.dp), contentAlignment = Alignment.Center) {
                                 Text("該当する踏切が見つかりませんでした", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -338,44 +340,43 @@ fun NearbyCrossingsDialog(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clickable { onSelectCrossing(item) },
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = if (visited) Color(0xFFF1F8E9) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (visited) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            IconButton(
-                                                onClick = {
+                                            androidx.compose.material3.Checkbox(
+                                                checked = visited,
+                                                onCheckedChange = {
                                                     CrossingRepository.toggleVisited(context, item.id)
                                                     refreshTrigger++
                                                 },
                                                 modifier = Modifier.size(32.dp)
-                                            ) {
-                                                Text(if (visited) "✅" else "⬜", fontSize = 18.sp)
-                                            }
+                                            )
 
-                                            Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
+                                            Column(modifier = Modifier.weight(1f).padding(start = 6.dp)) {
                                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                     Text(
                                                         item.name,
                                                         style = MaterialTheme.typography.bodyLarge,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = if (visited) Color(0xFF2E7D32) else MaterialTheme.colorScheme.onSurface
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface
                                                     )
                                                     if (item.memo?.isFavorite == true) {
                                                         Icon(
                                                             Icons.Default.Star,
                                                             contentDescription = "お気に入り",
-                                                            tint = Color(0xFFFFB300),
+                                                            tint = Color(0xFFD97706),
                                                             modifier = Modifier.size(16.dp)
                                                         )
                                                     }
                                                 }
 
                                                 Text(
-                                                    "🚃 ${item.railwayLine}",
+                                                    item.railwayLine,
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.primary
                                                 )
@@ -384,13 +385,13 @@ fun NearbyCrossingsDialog(
                                                     Text(
                                                         "現在地から ${formatDistance(dist)}",
                                                         style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.secondary
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
 
                                                 item.sunPosition?.let { sun ->
                                                     Text(
-                                                        "☀️ 太陽: ${sun.azimuthDirectionName} (${"%.0f".format(sun.azimuthDegrees)}°) · ${sun.lightCondition}",
+                                                        "太陽: ${sun.azimuthDirectionName} (${"%.0f".format(sun.azimuthDegrees)}°) · ${sun.lightCondition}",
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
@@ -402,7 +403,7 @@ fun NearbyCrossingsDialog(
                                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                                                 modifier = Modifier.height(32.dp)
                                             ) {
-                                                Text("選択", fontSize = 12.sp)
+                                                Text("地図へ", fontSize = 12.sp)
                                             }
                                         }
                                     }

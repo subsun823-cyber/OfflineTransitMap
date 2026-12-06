@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+
+    <!-- Googleマップ風：現在地中心(48,48)から前方へ広がる半透明ブルーの向きビーム（±32°） -->
+    <path android:pathData="M48,48 L24.68,10.69 A44,44 0 0,1 71.32,10.69 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="48"
+                android:centerY="48"
+                android:gradientRadius="44"
+                android:startColor="#781A73E8"
+                android:centerColor="#3A1A73E8"
+                android:endColor="#001A73E8" />
+        </aapt:attr>
+    </path>
+
+    <!-- 屋外の日差し下でも向きが一目で分かる白フチ付き青方向ポインタ -->
+    <path
+        android:fillColor="#1A73E8"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.0"
+        android:strokeLineJoin="round"
+        android:pathData="M48,24 L54.2,34.5 L48,32.2 L41.8,34.5 Z" />
+</vector>

@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt, QRectF
 DRAWABLE_DIR = 'app/src/main/res/drawable-xxxhdpi'
 os.makedirs(DRAWABLE_DIR, exist_ok=True)
 
-# 1. Ensure map_station_toei.png exists
+# 1. Ensure map_station_toei.png exists (Tokyo Metropolitan crest on white rounded square badge matching Google Maps)
 toei_path = os.path.join(DRAWABLE_DIR, 'map_station_toei.png')
 toei_img = QImage(80, 80, QImage.Format_ARGB32)
 toei_img.fill(QColor(0, 0, 0, 0))
@@ -15,10 +15,15 @@ painter = QPainter(toei_img)
 painter.setRenderHint(QPainter.Antialiasing, True)
 painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
 
+s_box = 80.0 / 90.0
+rect_path_toei = QPainterPath()
+rect_path_toei.addRoundedRect(QRectF(11.0 * s_box, 11.0 * s_box, 68.0 * s_box, 68.0 * s_box), 16.0 * s_box, 16.0 * s_box)
+painter.fillPath(rect_path_toei, QBrush(QColor('#ffffff')))
+
 path = QPainterPath()
-s = 70.0 / 500.0
-ox = 5.0
-oy = 5.0
+s = 46.0 / 500.0
+ox = 17.0
+oy = 17.0
 
 path.moveTo(ox + 250*s, oy + 0*s)
 path.cubicTo(ox + 112*s, oy + 0*s, ox + 0*s, oy + 112*s, ox + 0*s, oy + 250*s)

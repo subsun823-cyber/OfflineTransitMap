@@ -29,4 +29,20 @@ scratch/
 tools/bin/
 maps/
 Screenshot_*.jpg
+Screenshot_*.png
+*.mp4
+desktop.ini
+.kotlin/
+tools/.cache/
+/app/src/main/assets/bootstrap/roads_kanto.db
+/scratch_full_timetable.db
+/scratch_*.py
+/20261015_*.jpg
+/IMG_*.jpg
+/1039_all.png
+/133828608
+/TimetableDb.kt
+/project_status (2).md
+/fetch_real_chuo_timetable*.py
+
 

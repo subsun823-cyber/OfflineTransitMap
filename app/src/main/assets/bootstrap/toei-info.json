@@ -1,0 +1,16 @@
+{
+  "operator": "東京都交通局",
+  "railways": 6,
+  "stations": 149,
+  "trips": 5600,
+  "stopTimesRows": 122798,
+  "receivedFares": 1000,
+  "supplementedFares": 10970,
+  "calendarStart": "2026-03-14",
+  "calendarEnd": "2027-12-31",
+  "size": 46469120,
+  "sha256": "2d82749aa60c00d12f1edde698f39ec4863750d8708bc2ce064318c04a4c8b82",
+  "compressedSize": 4922858,
+  "bundleSha256": "dc13f59fba71523c89c55fedcd88d75d263ce0e3ce1ce3fc25976d8a45d6f5e0",
+  "note": "都営交通（東京都交通局）：都営地下鉄4路線（浅草線・三田線・新宿線・大江戸線）・日暮里・舎人ライナー・東京さくらトラム（都電荒川線）の全6路線（149駅・停留場）の全発着時刻（5600便、122798件）および普通旅客運賃（11970区間）を完全収録。"
+}

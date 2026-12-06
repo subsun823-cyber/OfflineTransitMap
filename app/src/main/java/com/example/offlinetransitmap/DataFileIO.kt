@@ -42,7 +42,26 @@ internal object DataFileIO {
     }
 
     fun commit(part: File, target: File) {
-        Files.move(part.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        // targetに古いジャーナルやWALが残っていると新DBとの不整合・SQLITE_READONLY_ROLLBACKの原因になるため事前に消去
+        for (suffix in listOf("-wal", "-shm", "-journal")) {
+            val aux = File(target.path + suffix)
+            if (aux.exists()) {
+                runCatching { aux.delete() }
+            }
+        }
+        try {
+            Files.move(part.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+            Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+        runCatching { target.setWritable(true, false) }
+        // part側の補助ファイルもクリーンアップ
+        for (suffix in listOf("-wal", "-shm", "-journal")) {
+            val aux = File(part.path + suffix)
+            if (aux.exists()) {
+                runCatching { aux.delete() }
+            }
+        }
     }
 
     fun download(url: String, target: File, size: Long, sha256: String, progress: (Long) -> Unit): File {

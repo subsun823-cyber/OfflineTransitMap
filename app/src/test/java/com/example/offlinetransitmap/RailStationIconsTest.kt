@@ -50,8 +50,15 @@ class RailStationIconsTest {
         assertEquals("station-rail", railStationIcon(setOf("", "　")))
     }
 
+    @Test fun jrCentralUsesOrangeLogoAndBoundaryUsesCombinedLogo() {
+        for (operator in listOf("JR東海", "ＪＲ東海", "東海旅客鉄道株式会社", "JR Central", "Central Japan Railway Company")) {
+            assertEquals(operator, "station-jr-central", railStationIcon(setOf(operator)))
+        }
+        assertEquals("station-jr-east-central", railStationIcon(setOf("JR東日本", "JR東海")))
+    }
+
     @Test fun otherJrCompaniesAndSimilarNamesDoNotUseEastLogo() {
-        for (operator in listOf("JR東海", "JR西日本", "JR東日本バス", "東日本交通")) {
+        for (operator in listOf("JR西日本", "JR東日本バス", "東日本交通")) {
             assertEquals(operator, "station-rail", railStationIcon(setOf(operator)))
         }
     }

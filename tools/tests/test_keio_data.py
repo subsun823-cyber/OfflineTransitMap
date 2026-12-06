@@ -14,7 +14,7 @@ builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
 
 class KeioSeedTest(unittest.TestCase):
     def setUp(self):
-        self.temp=tempfile.TemporaryDirectory()
+        self.temp=tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.info=json.loads((ROOT/'app/src/main/assets/bootstrap/keio-info.json').read_text(encoding='utf-8'))
         raw=gzip.decompress((ROOT/'app/src/main/assets/bootstrap/keio.bundle').read_bytes())
         self.assertEqual(self.info['size'],len(raw))
@@ -32,10 +32,12 @@ class KeioSeedTest(unittest.TestCase):
             foreign='trip' if table=='trips' else key
             self.assertEqual(0,self.count(f'SELECT COUNT(*) FROM stop_times s LEFT JOIN {table} t ON s.{foreign}=t.{key} WHERE t.{key} IS NULL'))
         self.assertEqual(0,self.count('SELECT COUNT(*) FROM (SELECT trip,seq,COUNT(*) n FROM stop_times GROUP BY trip,seq HAVING n>1)'))
-    def test_all_stations_have_operator_even_without_timetables(self):
+    def test_all_stations_have_operator_and_complete_timetables(self):
         self.assertEqual(self.info['stations'],self.count("SELECT COUNT(*) FROM station_operators WHERE operator='京王電鉄'"))
-        self.assertGreater(self.count("SELECT COUNT(*) FROM stations s WHERE NOT EXISTS (SELECT 1 FROM stop_times t WHERE t.station_id=s.station_id)"),0)
+        self.assertEqual(0,self.count("SELECT COUNT(*) FROM stations s WHERE NOT EXISTS (SELECT 1 FROM stop_times t WHERE t.station_id=s.station_id)"))
         self.assertEqual('高尾',self.db.execute("SELECT name FROM stations WHERE station_id LIKE '%Keio.Takao.Takao'").fetchone()[0])
+        for line_key in ('Keio', 'KeioNew', 'Sagamihara', 'Takao', 'Inokashira', 'Dobutsuen', 'Keibajo'):
+            self.assertGreater(self.count(f"SELECT COUNT(*) FROM trips WHERE route_id LIKE '%Keio.{line_key}%'"), 0)
     def active(self,date):
         col=['mon','tue','wed','thu','fri','sat','sun'][date.weekday()];ymd=int(date.strftime('%Y%m%d'))
         active={row[0] for row in self.db.execute(f'SELECT service_id FROM calendar WHERE {col}=1 AND start_date<=? AND end_date>=?',(ymd,ymd))}

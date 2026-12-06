@@ -1,0 +1,25 @@
+{
+  "prefix": "JR_CENTRAL_TOKAIDO:",
+  "sourceSha256": "a028c2d0cd8c703455d75a20e834dd68091247d53e35bf0aa2f2a33a828c5f76",
+  "feedVersion": "202611290256",
+  "startDate": 20260314,
+  "endDate": 20270312,
+  "note": "JR東海 東海道本線（熱海〜静岡〜浜松〜豊橋）全43駅・在来線実ダイヤ収録",
+  "counts": {
+    "meta": 1,
+    "feeds": 1,
+    "stations": 43,
+    "stops": 43,
+    "routes": 3,
+    "trips": 865,
+    "stop_times": 12830,
+    "calendar": 2,
+    "calendar_dates": 0,
+    "fares": 0,
+    "station_operators": 43,
+    "app_data": 2
+  },
+  "stationGroups": 43,
+  "size": 1282048,
+  "sha256": "a028c2d0cd8c703455d75a20e834dd68091247d53e35bf0aa2f2a33a828c5f76"
+}

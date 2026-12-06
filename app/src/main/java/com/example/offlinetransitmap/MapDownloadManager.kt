@@ -339,42 +339,48 @@ object MapDownloadManager {
                     continue
                 }
 
-                if (code != 206 && code != 200) {
+                if (code != 206) {
                     conn.disconnect()
                     throw IllegalStateException("チャンクダウンロードエラー (HTTP $code)")
                 }
 
-                val inStream = conn.inputStream
-                FileOutputStream(chunkFile, true).use { outStream ->
-                    val buffer = ByteArray(BUFFER_SIZE)
-                    var bytesSinceCheck = 0L
-                    var lastCheckTime = System.currentTimeMillis()
+                conn.inputStream.use { inStream ->
+                    FileOutputStream(chunkFile, true).use { outStream ->
+                        val buffer = ByteArray(BUFFER_SIZE)
+                        var bytesSinceCheck = 0L
+                        var lastProgressTime = System.currentTimeMillis()
+                        var lastStallCheckTime = lastProgressTime
 
-                    while (true) {
-                        val read = inStream.read(buffer)
-                        if (read < 0) break
-                        outStream.write(buffer, 0, read)
-                        bytesSinceCheck += read
+                        while (true) {
+                            val read = inStream.read(buffer)
+                            if (read < 0) break
+                            outStream.write(buffer, 0, read)
+                            bytesSinceCheck += read
 
-                        val now = System.currentTimeMillis()
-                        // 1秒ごとに進捗通知
-                        if (now - lastCheckTime >= 1_000) {
-                            onChunkProgress()
-                            // 5秒間の転送量を監視。もし極端な低速（32KB未満＝約6.4KB/s未満）かつ残量がある場合、再接続
-                            val elapsed = now - lastCheckTime
-                            if (elapsed >= 5_000) {
-                                if (bytesSinceCheck < 32 * 1024 && (chunkTotal - chunkFile.length()) > 64 * 1024) {
-                                    throw SocketTimeoutException("転送速度の低下を検知したため再接続します (${bytesSinceCheck}B/${elapsed}ms)")
+                            val now = System.currentTimeMillis()
+                            // 1秒ごとに進捗通知
+                            if (now - lastProgressTime >= 1_000) {
+                                lastProgressTime = now
+                                onChunkProgress()
+                            }
+                            // 8秒間の転送量を監視。完全に通信が停止（4KB未満＝約0.5KB/s未満）している場合のみ再接続
+                            val elapsed = now - lastStallCheckTime
+                            if (elapsed >= 8_000) {
+                                if (bytesSinceCheck < 4 * 1024 && (chunkTotal - chunkFile.length()) > 32 * 1024) {
+                                    throw SocketTimeoutException("通信停滞を検知したためレジューム再接続します (${bytesSinceCheck}B/${elapsed}ms)")
                                 }
                                 bytesSinceCheck = 0L
-                                lastCheckTime = now
+                                lastStallCheckTime = now
                             }
                         }
+                        outStream.fd.sync()
                     }
-                    outStream.fd.sync()
                 }
                 conn.disconnect()
                 onChunkProgress()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                conn?.disconnect()
+                throw e
             } catch (e: Exception) {
                 conn?.disconnect()
                 if (attempts >= maxRetries) {
@@ -400,29 +406,51 @@ object MapDownloadManager {
         onProgress: (percent: Int) -> Unit
     ) {
         var attempts = 0
-        val maxRetries = 10
+        val maxRetries = 12
         var address = URL(downloadUrl)
 
         while (attempts < maxRetries) {
             attempts++
             var connection: HttpURLConnection? = null
             try {
+                var existingLen = if (partFile.exists()) partFile.length() else 0L
                 var currentAddr = address
-                repeat(7) {
+                var isRangeResume = false
+                var redirects = 0
+                while (redirects < 7) {
                     val conn = (currentAddr.openConnection() as HttpURLConnection).apply {
                         connectTimeout = CONNECT_TIMEOUT_MS
-                        readTimeout = READ_TIMEOUT_MS
+                        readTimeout = READ_TIMEOUT_MS * 2
                         instanceFollowRedirects = false
                         setRequestProperty("User-Agent", "OfflineTransitMap-Android")
+                        if (existingLen > 0L) {
+                            setRequestProperty("Range", "bytes=$existingLen-")
+                        }
                     }
                     val code = conn.responseCode
                     if (code in listOf(301, 302, 303, 307, 308)) {
-                        val loc = conn.getHeaderField("Location") ?: throw IllegalStateException("リダイレクト先がありません")
+                        val loc = conn.getHeaderField("Location") ?: run {
+                            conn.disconnect()
+                            throw IllegalStateException("リダイレクト先がありません")
+                        }
                         conn.disconnect()
                         currentAddr = URL(currentAddr, loc)
-                    } else if (code == 200) {
+                        redirects++
+                    } else if (code == 416 && existingLen > 0L) {
+                        // 破損・古い途中ファイルによる Range 不整合を自動リセットして先頭から再取得
+                        conn.disconnect()
+                        partFile.delete()
+                        existingLen = 0L
+                        currentAddr = address
+                        redirects = 0
+                    } else if (code == 206) {
+                        isRangeResume = true
                         connection = conn
-                        return@repeat
+                        break
+                    } else if (code == 200) {
+                        isRangeResume = false
+                        connection = conn
+                        break
                     } else {
                         conn.disconnect()
                         throw IllegalStateException("接続エラー (HTTP $code)")
@@ -430,39 +458,55 @@ object MapDownloadManager {
                 }
 
                 val conn = connection ?: throw IllegalStateException("接続を確立できませんでした")
-                val inStream = conn.inputStream
-                val resolvedTotal = conn.contentLengthLong.takeIf { it > 0 } ?: totalLength
+                val contentLen = conn.contentLengthLong
+                val resolvedTotal = when {
+                    isRangeResume && contentLen > 0 -> existingLen + contentLen
+                    contentLen > 0 -> contentLen
+                    else -> totalLength
+                }
 
-                partFile.outputStream().use { outStream ->
-                    val buffer = ByteArray(BUFFER_SIZE)
-                    var bytesCopied = 0L
-                    var lastPercent = -1
+                var bytesCopied = if (isRangeResume) existingLen else 0L
+                conn.inputStream.use { inStream ->
+                    FileOutputStream(partFile, isRangeResume).use { outStream ->
+                        val buffer = ByteArray(BUFFER_SIZE)
+                        var lastPercent = -1
 
-                    while (true) {
-                        val bytes = inStream.read(buffer)
-                        if (bytes < 0) break
-                        outStream.write(buffer, 0, bytes)
-                        bytesCopied += bytes
-                        val percent = if (resolvedTotal > 0) ((bytesCopied * 100.0) / resolvedTotal).toInt().coerceIn(0, 99) else 50
-                        if (percent != lastPercent) {
-                            onProgress(percent)
-                            lastPercent = percent
+                        while (true) {
+                            val bytes = inStream.read(buffer)
+                            if (bytes < 0) break
+                            outStream.write(buffer, 0, bytes)
+                            bytesCopied += bytes
+                            val percent = if (resolvedTotal > 0) ((bytesCopied * 100.0) / resolvedTotal).toInt().coerceIn(0, 99) else 50
+                            if (percent != lastPercent) {
+                                onProgress(percent)
+                                lastPercent = percent
+                            }
                         }
+                        outStream.fd.sync()
                     }
-                    outStream.fd.sync()
                 }
                 conn.disconnect()
 
+                if (resolvedTotal > 0 && bytesCopied < resolvedTotal) {
+                    throw java.io.IOException("ダウンロードが途中で中断されました ($bytesCopied / $resolvedTotal bytes)")
+                }
                 validateMapFile(partFile)
-                Files.move(partFile.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                try {
+                    Files.move(partFile.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                    Files.move(partFile.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                }
                 return
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                connection?.disconnect()
+                throw e
             } catch (e: Exception) {
                 connection?.disconnect()
                 if (attempts >= maxRetries) {
-                    partFile.delete()
+                    // 次回ユーザーが再試行した際にも途中から再開できるよう .part ファイルは残す
                     throw e
                 }
-                delay(1000)
+                delay(1200)
             }
         }
     }

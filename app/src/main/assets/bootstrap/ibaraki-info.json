@@ -1,0 +1,25 @@
+{
+  "prefix": "IBARAKI_EXT:",
+  "sourceSha256": "f36c091c7b944ecae67ee752cbdaadd47d44a192b8496b42ab0cf4628b323e6d",
+  "feedVersion": "202611150140",
+  "startDate": 20250101,
+  "endDate": 20301231,
+  "note": "茨城県鉄道・バス拡張データ（TX・JR水戸線/水郡線/常磐線特急・関東鉄道・鹿島臨海鉄道・ひたちなか海浜鉄道・関鉄/茨交バス）",
+  "counts": {
+    "meta": 1,
+    "feeds": 1,
+    "stations": 177,
+    "stops": 177,
+    "routes": 14,
+    "trips": 2282,
+    "stop_times": 26652,
+    "calendar": 2,
+    "calendar_dates": 0,
+    "fares": 3128,
+    "station_operators": 178,
+    "app_data": 1
+  },
+  "stationGroups": 177,
+  "size": 2940928,
+  "sha256": "f36c091c7b944ecae67ee752cbdaadd47d44a192b8496b42ab0cf4628b323e6d"
+}

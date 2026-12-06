@@ -11,13 +11,20 @@ data class Departure(
     val lineColor: Long,
     val headsign: String,
     val detail: String,      // 「3番線 · 快速」など
-    val time: LocalDateTime, // 出発する日時
+    val time: LocalDateTime, // 出発する日時（リアルタイム遅れ反映後の予定時刻、または定刻）
     val isBus: Boolean = false, // バスなら「行き」、それ以外は「方面」と表示
     val tripNo: Long = 0L,   // DB上の便の番号(0 = サンプル)
     val seq: Int = 0,        // その便の中で、この駅が何番目の停留所か
     val trainType: String = "", // 電車の種別(快速・中央特快など。バスは空)
     val platform: String = "",  // 発着番線 (例: "2番線", "3番のりば")
-    val carCount: Int? = null   // 編成両数 (例: 10)
+    val carCount: Int? = null,  // 編成両数 (例: 10)
+    val isOrigin: Boolean = false, // この駅・停留所が当駅始発（始発停留所）かどうか
+    val isRealtime: Boolean = false, // 西東京バス等のGTFS-RTリアルタイム対象便かどうか
+    val delayMinutes: Int = 0, // 遅延分数（正=遅れ, 0=定刻, 負=早発）
+    val scheduledTime: LocalDateTime? = null, // ダイヤ上の定刻
+    val realtimeVehicleStatus: String = "", // 例: "🚌 A12104号車：現在「八日町四丁目」付近を走行中（2停留所前）"
+    val realtimeAlertText: String? = null,  // 運行情報・アラートテキスト
+    val vehicleLabel: String = ""           // 車両番号ラベル
 )
 
 // 便の経由地1つ分(詳細表示用)
@@ -25,7 +32,12 @@ data class TripStop(
     val seq: Int,
     val name: String,
     val platform: String,
-    val time: LocalDateTime
+    val time: LocalDateTime,
+    val scheduledTime: LocalDateTime? = null,
+    val delayMinutes: Int = 0,
+    val isRealtime: Boolean = false,
+    val isVehicleHere: Boolean = false,
+    val vehicleStatusLabel: String = ""
 )
 
 val demoStations = listOf(

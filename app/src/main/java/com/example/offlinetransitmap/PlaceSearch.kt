@@ -35,6 +35,11 @@ data class PlaceSearchResult(
     val durationText: String = ""
 )
 
+data class PlaceSearchResponse(
+    val results: List<PlaceSearchResult>,
+    val aiAnalysis: AiQueryAnalysis? = null
+)
+
 fun formatDistance(meters: Int): String {
     return if (meters < 1000) {
         "約${meters}m"
@@ -59,7 +64,7 @@ private fun toSearchableHiragana(s: String): String {
     for (ch in s.trim().lowercase()) {
         when (ch) {
             in '\u30A1'..'\u30F6' -> sb.append((ch.code - 0x60).toChar())
-            'ー', '・', ' ', '　' -> {} // 記号やスペースは無視して検索しやすくする
+            'ー', '-', '‐', '・', ' ', '　' -> {} // 記号やハイフン・スペースは無視して検索しやすくする
             else -> sb.append(ch)
         }
     }
@@ -124,10 +129,10 @@ val PRESET_PLACES: List<PlaceItem> = listOf(
 
     // 交通拠点
     PlaceItem("spot_haneda_t1", "羽田空港 第1ターミナル", "はねだくうこうだいいちたーみなる", 35.549393, 139.779839, PlaceCategory.TRANSPORT, "東京都大田区羽田空港"),
-    PlaceItem("spot_haneda_t2", "羽田空港 第2ターミナル", "はねだくうこうだいにつたーみなる", 35.553333, 139.787778, PlaceCategory.TRANSPORT, "東京都大田区羽田空港"),
+    PlaceItem("spot_haneda_t2", "羽田空港 第2ターミナル", "はねだくうこうだいにたーみなる", 35.553333, 139.787778, PlaceCategory.TRANSPORT, "東京都大田区羽田空港"),
     PlaceItem("spot_haneda_t3", "羽田空港 第3ターミナル", "はねだくうこうだいさんたーみなる", 35.539722, 139.767500, PlaceCategory.TRANSPORT, "東京都大田区羽田空港"),
     PlaceItem("spot_narita_t1", "成田空港 第1ターミナル", "なりたくうこうだいいちたーみなる", 35.764722, 140.386389, PlaceCategory.TRANSPORT, "千葉県成田市三里塚"),
-    PlaceItem("spot_narita_t2", "成田空港 第2ターミナル", "なりたくうこうだいにつたーみなる", 35.773056, 140.388056, PlaceCategory.TRANSPORT, "千葉県成田市古込"),
+    PlaceItem("spot_narita_t2", "成田空港 第2ターミナル", "なりたくうこうだいにたーみなる", 35.773056, 140.388056, PlaceCategory.TRANSPORT, "千葉県成田市古込"),
     PlaceItem("spot_busta_shinjuku", "バスタ新宿", "ばすたしんじゅく", 35.688889, 139.700556, PlaceCategory.TRANSPORT, "東京都渋谷区千駄ヶ谷"),
 
     // 施設・文化・大学・官公庁
@@ -141,6 +146,19 @@ val PRESET_PLACES: List<PlaceItem> = listOf(
     PlaceItem("spot_saitama_pref", "埼玉県庁", "さいたまけんちょう", 35.856944, 139.648889, PlaceCategory.FACILITY, "埼玉県さいたま市浦和区高砂"),
     PlaceItem("spot_kanagawa_pref", "神奈川県庁", "かながわけんちょう", 35.447500, 139.642500, PlaceCategory.FACILITY, "神奈川県横浜市中区日本大通"),
     PlaceItem("spot_chiba_pref", "千葉県庁", "ちばけんちょう", 35.605278, 140.123333, PlaceCategory.FACILITY, "千葉県千葉市中央区市場町"),
+    PlaceItem("spot_ibaraki_pref", "茨城県庁", "いばらきけんちょう", 36.341806, 140.446806, PlaceCategory.FACILITY, "茨城県水戸市笠原町"),
+    PlaceItem("spot_tochigi_pref", "栃木県庁", "とちぎけんちょう", 36.565833, 139.883611, PlaceCategory.FACILITY, "栃木県宇都宮市塙田"),
+    PlaceItem("spot_gunma_pref", "群馬県庁", "ぐんまけんちょう", 36.391111, 139.060833, PlaceCategory.FACILITY, "群馬県前橋市大手町"),
+    PlaceItem("spot_yamanashi_pref", "山梨県庁", "やまなしけんちょう", 35.664167, 138.568333, PlaceCategory.FACILITY, "山梨県甲府市丸の内"),
+    PlaceItem("spot_tsurugaoka", "鶴岡八幡宮", "つるがおかはちまんぐう", 35.326083, 139.556417, PlaceCategory.LANDMARK, "神奈川県鎌倉市雪ノ下"),
+    PlaceItem("spot_odawara_castle", "小田原城", "おだわらじょう", 35.250833, 139.153611, PlaceCategory.LANDMARK, "神奈川県小田原市城内"),
+    PlaceItem("spot_hakone_yumoto", "箱根湯本温泉", "はこねゆもとおんせん", 35.232500, 139.106944, PlaceCategory.LEISURE, "神奈川県足柄下郡箱根町湯本"),
+    PlaceItem("spot_naritasan", "成田山新勝寺", "なりたさんしんしょうじ", 35.786111, 140.318333, PlaceCategory.LANDMARK, "千葉県成田市成田"),
+    PlaceItem("spot_laketown", "イオンレイクタウン", "いおんれいくたうん", 35.879444, 139.826667, PlaceCategory.COMMERCIAL, "埼玉県越谷市レイクタウン"),
+    PlaceItem("spot_kairakuen", "偕楽園", "かいらくえん", 36.373056, 140.454722, PlaceCategory.PARK, "茨城県水戸市常磐町"),
+    PlaceItem("spot_tsukuba_center", "つくばセンター (つくば駅)", "つくばせんたー", 36.082500, 140.111389, PlaceCategory.TRANSPORT, "茨城県つくば市吾妻"),
+    PlaceItem("spot_nikko_toshogu", "日光東照宮", "にっこうとうしょうぐう", 36.758056, 139.598889, PlaceCategory.LANDMARK, "栃木県日光市山内"),
+    PlaceItem("spot_kawaguchiko", "河口湖", "かわぐちこ", 35.510556, 138.765833, PlaceCategory.LANDMARK, "山梨県南都留郡富士河口湖町"),
     PlaceItem("spot_toranomon_hp", "虎の門病院", "とらのもんびょういん", 35.669167, 139.745556, PlaceCategory.FACILITY, "東京都港区虎ノ門"),
     PlaceItem("spot_seiruka_hp", "聖路加国際病院", "せいるかこくさいびょういん", 35.667222, 139.775833, PlaceCategory.FACILITY, "東京都中央区明石町")
 )
@@ -150,7 +168,24 @@ class PlaceSearcher(
     private val poiDb: PoiDatabase? = null
 ) {
 
+    private class IndexedPlace(
+        val item: PlaceItem,
+        val nameHira: String,
+        val kanaHira: String,
+        val detailHira: String
+    )
+
     private val allPlaces: List<PlaceItem> by lazy { loadAllPlaces() }
+    private val indexedPlaces: List<IndexedPlace> by lazy {
+        allPlaces.map { p ->
+            IndexedPlace(
+                item = p,
+                nameHira = toSearchableHiragana(p.name),
+                kanaHira = if (p.kana.isNotEmpty()) toSearchableHiragana(p.kana) else "",
+                detailHira = if (p.detail.isNotEmpty()) toSearchableHiragana(p.detail) else ""
+            )
+        }
+    }
 
     private fun loadAllPlaces(): List<PlaceItem> {
         val list = ArrayList<PlaceItem>(PRESET_PLACES)
@@ -206,30 +241,41 @@ class PlaceSearcher(
     }
 
     /**
-     * 施設・場所・駅・バス停の検索
-     *
-     * @param query 検索文字列（ひらがな、漢字、カタカナ、英数字）
-     * @param currentLat 現在地の緯度（nullの場合は距離計算をスキップ）
-     * @param currentLon 現在地の経度
-     * @param categoryFilter カテゴリによる絞り込み（nullの場合は全カテゴリ）
-     * @param limit 返却する件数上限
+     * 施設・場所・駅・バス停の検索（端末処理型AIあいまい検索対応）
      */
     fun search(
         query: String,
         currentLat: Double? = null,
         currentLon: Double? = null,
         categoryFilter: PlaceCategory? = null,
-        limit: Int = 40
+        limit: Int = 40,
+        aiFuzzyEnabled: Boolean = true
     ): List<PlaceSearchResult> {
+        return searchWithAi(
+            query = query,
+            currentLat = currentLat,
+            currentLon = currentLon,
+            categoryFilter = categoryFilter,
+            limit = limit,
+            aiFuzzyEnabled = aiFuzzyEnabled
+        ).results
+    }
+
+    /**
+     * AI解析情報つきの検索（「下恩方のセブンイレブン」→ エリア×店舗分解・支店名特定など）
+     */
+    fun searchWithAi(
+        query: String,
+        currentLat: Double? = null,
+        currentLon: Double? = null,
+        categoryFilter: PlaceCategory? = null,
+        limit: Int = 40,
+        aiFuzzyEnabled: Boolean = true,
+        geminiApiKey: String = ""
+    ): PlaceSearchResponse {
         val q = toSearchableHiragana(query)
         val places = allPlaces
-
-        // 施設DB (pois.db - コンビニ・店舗・病院・学校など25万件) からの検索
-        val poiItems = if (query.isNotBlank() || categoryFilter != null) {
-            poiDb?.searchPois(query, categoryFilter, limit = limit * 2) ?: emptyList()
-        } else {
-            emptyList()
-        }
+        val userLoc = if (currentLat != null && currentLon != null) Pair(currentLat, currentLon) else null
 
         // フィルタリング対象の決定
         val candidatePlaces = if (categoryFilter != null) {
@@ -247,30 +293,85 @@ class PlaceSearcher(
             } else {
                 candidatePlaces
             }
-            return sorted.take(limit).map { p ->
-                buildResult(p, currentLat, currentLon)
+            return PlaceSearchResponse(
+                results = sorted.take(limit).map { p -> buildResult(p, currentLat, currentLon) },
+                aiAnalysis = null
+            )
+        }
+
+        // 1. AIあいまい検索が有効な場合、まず端末処理型AIで自然言語分解・空間推論・表記ゆれ補正を実行
+        var aiResult: AiSearchResult? = null
+        if (aiFuzzyEnabled && query.isNotBlank()) {
+            val onDevice = SmartAiPlaceSearchEngine.searchWithOnDeviceAi(
+                query = query,
+                allPlaces = places,
+                poiDatabase = poiDb,
+                userLocation = userLoc,
+                categoryFilter = categoryFilter,
+                maxResults = limit
+            )
+            aiResult = if (geminiApiKey.isNotBlank() && (onDevice.analysis?.isCompositeAreaTarget == true || query.length >= 4)) {
+                SmartAiPlaceSearchEngine.enhanceWithGeminiIfConfigured(
+                    query = query,
+                    onDeviceResult = onDevice,
+                    apiKey = geminiApiKey,
+                    allPlaces = places,
+                    poiDatabase = poiDb,
+                    userLocation = userLoc,
+                    categoryFilter = categoryFilter
+                )
+            } else {
+                onDevice
+            }
+
+            // エリア×ターゲットの複合クエリ（「下恩方のセブンイレブン」等）でAIが店舗を特定できた場合はAI順序を最優先で返す
+            // ただし「江の島」「虎の門病院」等の駅・主要スポット完全一致がある場合は通常マッチングを優先する
+            val qCleanForExact = q.removeSuffix("駅").removeSuffix("えき")
+            val hasExactIndexedMatch = indexedPlaces.any { ip ->
+                (categoryFilter == null || ip.item.category == categoryFilter) &&
+                    (ip.nameHira == q || ip.nameHira.removeSuffix("駅").removeSuffix("えき") == qCleanForExact ||
+                        (ip.kanaHira.isNotEmpty() && (ip.kanaHira == q || ip.kanaHira.removeSuffix("えき") == qCleanForExact)))
+            }
+            if (!hasExactIndexedMatch && aiResult.analysis?.isCompositeAreaTarget == true && aiResult.items.isNotEmpty()) {
+                return PlaceSearchResponse(
+                    results = aiResult.items.take(limit).map { buildResult(it, currentLat, currentLon) },
+                    aiAnalysis = aiResult.analysis
+                )
             }
         }
 
-        // スコアリングマッチング
-        // 1: 完全一致 (name または kana)
-        // 2: 前方一致 (name または kana)
-        // 3: 部分一致 (name または kana または detail)
+        // 2. 標準スコアリングマッチング + AI結果の統合（鉄道駅・主要ランドマーク・該当地域の施設を都内の同名チェーン店より優先）
         class ScoredPlace(val place: PlaceItem, val matchRank: Int, val distMeters: Int)
 
-        val matches = ArrayList<ScoredPlace>()
-        val seenIds = HashSet<String>()
+        val matches = ArrayList<ScoredPlace>(limit * 2)
+        val seenIds = HashSet<String>(limit * 2)
+        val qNoStation = q.removeSuffix("駅").removeSuffix("えき")
 
-        // 1. プリセットおよび駅・バス停からマッチング
-        for (p in candidatePlaces) {
-            val nameHira = toSearchableHiragana(p.name)
-            val kanaHira = toSearchableHiragana(p.kana)
-            val detailHira = toSearchableHiragana(p.detail)
+        // プリセットおよび駅・バス停からマッチング（事前計算済み IndexedPlace を使用）
+        for (ip in indexedPlaces) {
+            val p = ip.item
+            if (categoryFilter != null && p.category != categoryFilter) continue
+
+            val isStationOrSpot = p.category == PlaceCategory.STATION || p.id.startsWith("spot_")
+            val nameBase = if (p.category == PlaceCategory.STATION) ip.nameHira.removeSuffix("駅").removeSuffix("えき") else ip.nameHira
+            val kanaBase = if (p.category == PlaceCategory.STATION) ip.kanaHira.removeSuffix("えき") else ip.kanaHira
+
+            val isExact = ip.nameHira == q || nameBase == qNoStation ||
+                (ip.kanaHira.isNotEmpty() && (ip.kanaHira == q || kanaBase == qNoStation))
+            val isPrefix = !isExact && (ip.nameHira.startsWith(q) || (ip.kanaHira.isNotEmpty() && ip.kanaHira.startsWith(q)))
+            val isContains = !isExact && !isPrefix && (
+                ip.nameHira.contains(q) ||
+                    (ip.kanaHira.isNotEmpty() && ip.kanaHira.contains(q)) ||
+                    (ip.detailHira.isNotEmpty() && ip.detailHira.contains(q))
+                )
 
             val rank = when {
-                nameHira == q || kanaHira == q -> 1
-                nameHira.startsWith(q) || kanaHira.startsWith(q) -> 2
-                nameHira.contains(q) || kanaHira.contains(q) || detailHira.contains(q) -> 3
+                isExact && isStationOrSpot -> 1
+                isExact -> 2
+                isPrefix && isStationOrSpot -> 3
+                isPrefix -> 4
+                isContains && isStationOrSpot -> 5
+                isContains -> 6
                 else -> 0
             }
 
@@ -284,16 +385,43 @@ class PlaceSearcher(
             }
         }
 
-        // 2. 施設DB (pois.db - コンビニ等) からの結果をスコアリングして追加
-        for (p in poiItems) {
-            val nameHira = toSearchableHiragana(p.name)
-            val rank = when {
-                nameHira == q -> 1
-                nameHira.startsWith(q) -> 2
-                else -> 3
-            }
+        // 業種キーワード単体検索（「コンビニ」「ファミレス」「病院」「カフェ」「スーパー」「薬局」「銭湯」「銀行」等）かどうか判定
+        val resolvedPoiKind = PoiDatabase.resolveKindFilter(PoiDatabase.normalizeBrandAlias(query))
+        val isPureKindQuery = (resolvedPoiKind != null || aiResult?.analysis?.kindFilter != null) &&
+            aiResult?.analysis?.isCompositeAreaTarget != true
 
+        // AI検索が有効かつ結果がある場合はそれを活用し、空または業種単体検索時は必ず現在地同心円検索(poiDb)を併用
+        val poiItems = if (isPureKindQuery) {
+            poiDb?.searchPois(query, categoryFilter, limit = limit, currentLat = currentLat, currentLon = currentLon)
+                ?.takeIf { it.isNotEmpty() }
+                ?: aiResult?.items.orEmpty()
+        } else if (aiResult != null && aiResult.items.isNotEmpty()) {
+            aiResult.items
+        } else if (query.isNotBlank() || categoryFilter != null) {
+            poiDb?.searchPois(query, categoryFilter, limit = limit, currentLat = currentLat, currentLon = currentLon) ?: emptyList()
+        } else {
+            emptyList()
+        }
+
+        for ((idx, rawPoi) in poiItems.withIndex()) {
+            val p = if (aiResult != null && !isPureKindQuery) rawPoi else SmartAiPlaceSearchEngine.ensureSpecificBranchName(rawPoi, null, poiDb, places)
             if (seenIds.add(p.id)) {
+                val nameHira = toSearchableHiragana(p.name)
+                val detailHira = toSearchableHiragana(p.detail)
+                val isAreaNode = p.id.startsWith("area_place_")
+                val locatedInQueriedArea = qNoStation.length >= 2 && detailHira.contains(qNoStation)
+                val rank = if (isPureKindQuery && currentLat != null && currentLon != null) {
+                    // 業種検索（「コンビニ」等）は名称一致より「現在地からの近さ」を最優先（50km先の「コンビニ〇〇」より80m先のセブンを上位に）
+                    2
+                } else {
+                    when {
+                        nameHira == q || (isAreaNode && nameHira.removeSuffix("し").removeSuffix("く") == qNoStation) -> 1
+                        nameHira.startsWith(q) && (locatedInQueriedArea || isAreaNode || aiResult?.analysis?.canonicalBrand != null) -> 3
+                        nameHira.startsWith(q) -> 4
+                        locatedInQueriedArea -> 4 + (idx / 20)
+                        else -> 5 + (idx / 15)
+                    }
+                }
                 val dist = if (currentLat != null && currentLon != null) {
                     calcDistanceMeters(currentLat, currentLon, p.lat, p.lon)
                 } else {
@@ -303,12 +431,12 @@ class PlaceSearcher(
             }
         }
 
-        // マッチ順位（完全一致 > 前方一致 > 部分一致）昇順、次に現在地からの距離昇順
         matches.sortWith(compareBy({ it.matchRank }, { it.distMeters }))
 
-        return matches.take(limit).map { sp ->
-            buildResult(sp.place, currentLat, currentLon)
-        }
+        return PlaceSearchResponse(
+            results = matches.take(limit).map { sp -> buildResult(sp.place, currentLat, currentLon) },
+            aiAnalysis = aiResult?.analysis
+        )
     }
 
     private fun buildResult(place: PlaceItem, currentLat: Double?, currentLon: Double?): PlaceSearchResult {

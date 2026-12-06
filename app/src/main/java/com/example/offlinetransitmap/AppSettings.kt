@@ -1,5 +1,6 @@
 package com.example.offlinetransitmap
 
+import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,18 +25,41 @@ data class AppPreferences(
     val showPoiNames: Boolean = true,
     val showPoiIcons: Boolean = true,
     val keepScreenOnDuringNavigation: Boolean = false,
+    // 省電力モード（外出時のバッテリー節約：ナビ描画FPS・GPS頻度・リアルタイム通信間隔をさらに抑える）
+    val batterySaverMode: Boolean = false,
     val autoCheckTransitUpdates: Boolean = true,
     val customManifestUrl: String = "",
     val customMapBaseUrl: String = "",
-    // 趣味モード（踏切撮影）
+    // 公共交通オープンデータセンター (ODPT) 標準APIキー (西東京バス GTFS-RT・通常API api.odpt.org 用)
+    val odptApiKey: String = "",
+    // 公共交通オープンデータセンター (ODPT) チャレンジAPIキー (JR東日本 リアルタイム GTFS-RT / odpt:Train api-challenge.odpt.org 用)
+    val odptChallengeApiKey: String = "",
+    // 趣味モード（鉄道ライブ＆撮影）
     val hobbyCrossingMode: Boolean = false,
+    val hobbyLiveTrains: Boolean = true,
+    val hobbyTrainLineFilter: String = "",
     val hobbyHighlightCrossings: Boolean = true,
     val hobbySunGuide: Boolean = true,
     val hobbyCrossingAlert: Boolean = true,
     val hobbyCompositionGrid: Boolean = false,
     // 車内LCDモニター テスト用モード（現地に行かずに確認可能）
-    val lcdTestMode: Boolean = false
-)
+    val lcdTestMode: Boolean = false,
+    // ナビ開始時の車両斜め側面図→車内LCDモニター導入アニメーション（テスト機能・切替可）
+    val lcdIntroAnimationEnabled: Boolean = true,
+    // AIあいまい検索（端末処理型簡易AI + Gemini API連携）
+    val aiFuzzySearchEnabled: Boolean = true,
+    val geminiApiKey: String = "",
+    // 地図上に表示・受信するリアルタイムバス事業者の選択（OFFの会社は通信もスキップ）
+    val showRealtimeNishiTokyoBus: Boolean = true,
+    val showRealtimeKeioBus: Boolean = true,
+    val showRealtimeKanachuBus: Boolean = true
+) {
+    fun enabledRealtimeBusOperators(): Set<String> = buildSet {
+        if (showRealtimeNishiTokyoBus) add(MultiBusRealtimeManager.OP_NISHITOKYO)
+        if (showRealtimeKeioBus) add(MultiBusRealtimeManager.OP_KEIO)
+        if (showRealtimeKanachuBus) add(MultiBusRealtimeManager.OP_KANACHU)
+    }
+}
 
 // 小さな設定だけを保存する。地図・時刻表データには触れない。
 class AppSettings(private val storage: SharedPreferences) {
@@ -45,15 +69,26 @@ class AppSettings(private val storage: SharedPreferences) {
             showPoiNames = storage.getBoolean("poi_names", true),
             showPoiIcons = storage.getBoolean("poi_icons", true),
             keepScreenOnDuringNavigation = storage.getBoolean("navigation_screen_on", false),
+            batterySaverMode = storage.getBoolean("battery_saver_mode", false),
             autoCheckTransitUpdates = storage.getBoolean("auto_check_transit_updates", true),
             customManifestUrl = storage.getString("transit_manifest_url", "") ?: "",
             customMapBaseUrl = storage.getString("map_base_url", "") ?: "",
+            odptApiKey = storage.getString("odpt_api_key", "") ?: "",
+            odptChallengeApiKey = storage.getString("odpt_challenge_api_key", "") ?: "",
             hobbyCrossingMode = storage.getBoolean("hobby_crossing_mode", false),
+            hobbyLiveTrains = storage.getBoolean("hobby_live_trains", true),
+            hobbyTrainLineFilter = storage.getString("hobby_train_line_filter", "") ?: "",
             hobbyHighlightCrossings = storage.getBoolean("hobby_highlight_crossings", true),
             hobbySunGuide = storage.getBoolean("hobby_sun_guide", true),
             hobbyCrossingAlert = storage.getBoolean("hobby_crossing_alert", true),
             hobbyCompositionGrid = storage.getBoolean("hobby_composition_grid", false),
-            lcdTestMode = storage.getBoolean("lcd_test_mode", false)
+            lcdTestMode = storage.getBoolean("lcd_test_mode", false),
+            lcdIntroAnimationEnabled = storage.getBoolean("lcd_intro_animation", true),
+            aiFuzzySearchEnabled = storage.getBoolean("ai_fuzzy_search_enabled", true),
+            geminiApiKey = storage.getString("gemini_api_key", "") ?: "",
+            showRealtimeNishiTokyoBus = storage.getBoolean("show_rt_bus_nishitokyo", true),
+            showRealtimeKeioBus = storage.getBoolean("show_rt_bus_keio", true),
+            showRealtimeKanachuBus = storage.getBoolean("show_rt_bus_kanachu", true)
         )
     )
         private set
@@ -64,16 +99,47 @@ class AppSettings(private val storage: SharedPreferences) {
             .putBoolean("poi_names", preferences.showPoiNames)
             .putBoolean("poi_icons", preferences.showPoiIcons)
             .putBoolean("navigation_screen_on", preferences.keepScreenOnDuringNavigation)
+            .putBoolean("battery_saver_mode", preferences.batterySaverMode)
             .putBoolean("auto_check_transit_updates", preferences.autoCheckTransitUpdates)
             .putString("transit_manifest_url", preferences.customManifestUrl)
             .putString("map_base_url", preferences.customMapBaseUrl)
+            .putString("odpt_api_key", preferences.odptApiKey)
+            .putString("odpt_challenge_api_key", preferences.odptChallengeApiKey)
             .putBoolean("hobby_crossing_mode", preferences.hobbyCrossingMode)
+            .putBoolean("hobby_live_trains", preferences.hobbyLiveTrains)
+            .putString("hobby_train_line_filter", preferences.hobbyTrainLineFilter)
             .putBoolean("hobby_highlight_crossings", preferences.hobbyHighlightCrossings)
             .putBoolean("hobby_sun_guide", preferences.hobbySunGuide)
             .putBoolean("hobby_crossing_alert", preferences.hobbyCrossingAlert)
             .putBoolean("hobby_composition_grid", preferences.hobbyCompositionGrid)
             .putBoolean("lcd_test_mode", preferences.lcdTestMode)
+            .putBoolean("lcd_intro_animation", preferences.lcdIntroAnimationEnabled)
+            .putBoolean("ai_fuzzy_search_enabled", preferences.aiFuzzySearchEnabled)
+            .putString("gemini_api_key", preferences.geminiApiKey)
+            .putBoolean("show_rt_bus_nishitokyo", preferences.showRealtimeNishiTokyoBus)
+            .putBoolean("show_rt_bus_keio", preferences.showRealtimeKeioBus)
+            .putBoolean("show_rt_bus_kanachu", preferences.showRealtimeKanachuBus)
             .apply()
         value = preferences
+    }
+
+    companion object {
+        fun readStoredOdptApiKey(context: Context): String? {
+            return runCatching {
+                context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+                    .getString("odpt_api_key", "")
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
+            }.getOrNull()
+        }
+
+        fun readStoredOdptChallengeApiKey(context: Context): String? {
+            return runCatching {
+                context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+                    .getString("odpt_challenge_api_key", "")
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
+            }.getOrNull()
+        }
     }
 }

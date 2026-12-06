@@ -59,9 +59,10 @@ object CrossingRepository {
 
     // 路線判定キャッシュ
     private data class StationInfo(val id: String, val name: String, val lat: Double, val lon: Double)
-    private var cachedStations: List<StationInfo>? = null
-    private var cachedStationRoutes: Map<String, List<Pair<String, String>>>? = null
+    @Volatile private var cachedStations: List<StationInfo>? = null
+    @Volatile private var cachedStationRoutes: Map<String, List<Pair<String, String>>>? = null
 
+    @Synchronized
     private fun ensureStationCache(timetableDb: SQLiteDatabase?) {
         if (cachedStations != null || timetableDb == null) return
         try {
@@ -71,7 +72,6 @@ object CrossingRepository {
                     sList.add(StationInfo(c.getString(0), c.getString(1), c.getDouble(2), c.getDouble(3)))
                 }
             }
-            cachedStations = sList
 
             val rMap = mutableMapOf<String, MutableList<Pair<String, String>>>()
             val sql = """
@@ -89,7 +89,9 @@ object CrossingRepository {
                     rMap.getOrPut(sid) { mutableListOf() }.add(Pair(op, rname))
                 }
             }
+            // 両方の構築が完了してから公開（途中状態の読み取り・空キャッシュ固定を防止）
             cachedStationRoutes = rMap
+            cachedStations = sList
         } catch (e: Exception) {}
     }
 
@@ -386,7 +388,9 @@ object CrossingRepository {
                     val lat = c.getDouble(2)
                     val lon = c.getDouble(3)
                     val isVisited = memos[id]?.visited == true
-                    sb.append("""{"type":"Feature","geometry":{"type":"Point","coordinates":[$lon,$lat]},"properties":{"id":"$id","name":"${name.replace("\"", "\\\"")}","kind":"level_crossing","visited":$isVisited}}""")
+                    val safeId = id.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ").replace("\r", " ")
+                    val safeName = name.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ").replace("\r", " ").replace("\t", " ")
+                    sb.append("""{"type":"Feature","geometry":{"type":"Point","coordinates":[$lon,$lat]},"properties":{"id":"$safeId","name":"$safeName","kind":"level_crossing","visited":$isVisited}}""")
                 }
             }
         } catch (e: Exception) {}
@@ -419,7 +423,7 @@ object CrossingRepository {
             put("bestLightingTime", memo.bestLightingTime)
             put("notes", memo.notes)
         }
-        prefs.edit().putString(crossingId, json.toString()).commit()
+        prefs.edit().putString(crossingId, json.toString()).apply()
     }
 
     /**

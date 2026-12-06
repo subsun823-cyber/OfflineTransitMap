@@ -81,9 +81,11 @@ def merge_seed_into_db(target_db_path: Path, seed_db_path: Path, prefix: str, ve
         for table, names in columns.items():
             cols = names.split(',')
             selected = ','.join(f"{c} + {offset}" if (table == "trips" and c == "trip_no") or (table == "stop_times" and c == "trip") else c for c in cols)
-            conn.execute(f"INSERT OR IGNORE INTO {table} ({names}) SELECT {selected} FROM seed.{table}")
+            conn.execute(f"INSERT OR REPLACE INTO {table} ({names}) SELECT {selected} FROM seed.{table}")
 
-        conn.execute("INSERT OR IGNORE INTO station_operators SELECT station_id, operator FROM seed.station_operators")
+        seed_tables = {r[0] for r in conn.execute("SELECT name FROM seed.sqlite_master WHERE type='table'").fetchall()}
+        if "station_operators" in seed_tables:
+            conn.execute("INSERT OR IGNORE INTO station_operators SELECT station_id, operator FROM seed.station_operators")
 
         # Group merging (700m rule)
         import math
@@ -103,14 +105,16 @@ def merge_seed_into_db(target_db_path: Path, seed_db_path: Path, prefix: str, ve
                     group = c_grp
             conn.execute("UPDATE stations SET grp=? WHERE station_id=?", (group, s_id))
 
-        conn.execute("INSERT OR REPLACE INTO app_data SELECT key, value FROM seed.app_data")
+        if "app_data" in seed_tables:
+            conn.execute("INSERT OR REPLACE INTO app_data SELECT key, value FROM seed.app_data")
         conn.execute("INSERT OR REPLACE INTO app_data VALUES (?, ?)", (version_key, version))
 
         # Feed table handling
-        feed_cols = [c[1] for c in conn.execute("PRAGMA main.table_info(feeds)").fetchall()]
-        feed_key = "prefix" if "prefix" in feed_cols else "feed_id"
-        for f_id, f_start, f_end in conn.execute("SELECT feed_id, start_date, end_date FROM seed.feeds").fetchall():
-            conn.execute(f"INSERT OR REPLACE INTO feeds ({feed_key}, start_date, end_date) VALUES (?, ?, ?)", (f_id, f_start, f_end))
+        if "feeds" in seed_tables:
+            feed_cols = [c[1] for c in conn.execute("PRAGMA main.table_info(feeds)").fetchall()]
+            feed_key = "prefix" if "prefix" in feed_cols else "feed_id"
+            for f_id, f_start, f_end in conn.execute("SELECT feed_id, start_date, end_date FROM seed.feeds").fetchall():
+                conn.execute(f"INSERT OR REPLACE INTO feeds ({feed_key}, start_date, end_date) VALUES (?, ?, ?)", (f_id, f_start, f_end))
 
         conn.commit()
     finally:
@@ -343,106 +347,52 @@ def build_integrated_timetable(
     tobu_seed_path: Path | None = None,
     tobu_version: str = "",
     tobu_bus_seed_path: Path | None = None,
-    tobu_bus_version: str = ""
+    tobu_bus_version: str = "",
+    tokyu_seed_path: Path | None = None,
+    tokyu_version: str = "",
+    toei_seed_path: Path | None = None,
+    toei_version: str = "",
+    kanachu_bus_seed_path: Path | None = None,
+    kanachu_bus_version: str = "",
+    keikyu_seed_path: Path | None = None,
+    keikyu_version: str = "",
+    chuo_main_seed_path: Path | None = None,
+    chuo_main_version: str = ""
 ):
-    """Takes base timetable.db (JR + Nishi Tokyo Bus) and merges Keio train, Keio bus, Odakyu, Tokyo Metro, Seibu, and Tobu seeds."""
+    """Takes base timetable.db (JR + Nishi Tokyo Bus) and merges all operator seeds."""
     output_db_path.parent.mkdir(parents=True, exist_ok=True)
     if output_db_path.resolve() != base_timetable.resolve():
         shutil.copyfile(base_timetable, output_db_path)
 
-    # 1. Merge Keio Rail if seed available
-    if keio_rail_seed_path and keio_rail_seed_path.exists():
-        print(f"Merging Keio Rail seed into {output_db_path}...")
-        merge_seed_into_db(
-            output_db_path,
-            keio_rail_seed_path,
-            prefix="ODPT_KEIO:",
-            version=keio_rail_version,
-            version_key="keio.version"
-        )
-    else:
-        print("Notice: Keio Rail seed not provided; keeping existing rail records.")
+    seeds = [
+        ("Keio Rail", keio_rail_seed_path, "ODPT_KEIO:", keio_rail_version, "keio.version"),
+        ("Keio Bus", keio_bus_seed_path, "GTFS_KEIO_BUS:", keio_bus_version, "keio-bus.version"),
+        ("Odakyu Rail", odakyu_seed_path, "ODPT_ODAKYU:", odakyu_version, "odakyu.version"),
+        ("Tokyo Metro Rail", tokyometro_seed_path, "ODPT_TOKYO_METRO:", tokyometro_version, "tokyometro.version"),
+        ("Seibu Rail", seibu_seed_path, "ODPT_SEIBU:", seibu_version, "seibu.version"),
+        ("Tobu Rail", tobu_seed_path, "ODPT_TOBU:", tobu_version, "tobu.version"),
+        ("Tobu Bus", tobu_bus_seed_path, "ODPT_TOBU_BUS:", tobu_bus_version, "tobu-bus.version"),
+        ("Tokyu Rail", tokyu_seed_path, "ODPT_TOKYU:", tokyu_version, "tokyu.version"),
+        ("Toei Rail & Bus", toei_seed_path, "GTFS_TOEI:", toei_version, "toei.version"),
+        ("Kanachu Bus", kanachu_bus_seed_path, "GTFS_KANACHU:", kanachu_bus_version, "kanachu-bus.version"),
+        ("Keikyu Rail", keikyu_seed_path, "ODPT_KEIKYU:", keikyu_version, "keikyu.version"),
+        ("JR Chuo Main Line", chuo_main_seed_path, "JR_CHUO_MAIN:", chuo_main_version, "chuo_main.version"),
+    ]
 
-    # 2. Merge Keio Bus if seed available
-    if keio_bus_seed_path and keio_bus_seed_path.exists():
-        print(f"Merging Keio Bus seed into {output_db_path}...")
-        merge_seed_into_db(
-            output_db_path,
-            keio_bus_seed_path,
-            prefix="GTFS_KEIO_BUS:",
-            version=keio_bus_version,
-            version_key="keio-bus.version"
-        )
-    else:
-        print("Notice: Keio Bus seed not provided; keeping existing bus records.")
+    for label, seed_path, prefix, version, version_key in seeds:
+        if seed_path and seed_path.exists():
+            print(f"Merging {label} seed into {output_db_path}...")
+            merge_seed_into_db(
+                output_db_path,
+                seed_path,
+                prefix=prefix,
+                version=version,
+                version_key=version_key
+            )
+        else:
+            print(f"Notice: {label} seed not provided; keeping existing records if present.")
 
-    # 3. Merge Odakyu Rail if seed available
-    if odakyu_seed_path and odakyu_seed_path.exists():
-        print(f"Merging Odakyu Rail seed into {output_db_path}...")
-        merge_seed_into_db(
-            output_db_path,
-            odakyu_seed_path,
-            prefix="ODPT_ODAKYU:",
-            version=odakyu_version,
-            version_key="odakyu.version"
-        )
-    else:
-        print("Notice: Odakyu Rail seed not provided; keeping existing Odakyu records if present.")
-
-    # 4. Merge Tokyo Metro Rail if seed available
-    if tokyometro_seed_path and tokyometro_seed_path.exists():
-        print(f"Merging Tokyo Metro Rail seed into {output_db_path}...")
-        merge_seed_into_db(
-            output_db_path,
-            tokyometro_seed_path,
-            prefix="ODPT_TOKYO_METRO:",
-            version=tokyometro_version,
-            version_key="tokyometro.version"
-        )
-    else:
-        print("Notice: Tokyo Metro Rail seed not provided; keeping existing Tokyo Metro records if present.")
-
-    # 5. Merge Seibu Rail if seed available
-    if seibu_seed_path and seibu_seed_path.exists():
-        print(f"Merging Seibu Rail seed into {output_db_path}...")
-        merge_seed_into_db(
-            output_db_path,
-            seibu_seed_path,
-            prefix="ODPT_SEIBU:",
-            version=seibu_version,
-            version_key="seibu.version"
-        )
-    else:
-        print("Notice: Seibu Rail seed not provided; keeping existing Seibu records if present.")
-
-
-    # 6. Merge Tobu Rail if seed available
-    if tobu_seed_path and tobu_seed_path.exists():
-        print(f"Merging Tobu Rail seed into {output_db_path}...")
-        merge_seed_into_db(
-            output_db_path,
-            tobu_seed_path,
-            prefix="ODPT_TOBU:",
-            version=tobu_version,
-            version_key="tobu.version"
-        )
-    else:
-        print("Notice: Tobu Rail seed not provided; keeping existing Tobu records if present.")
-
-    # 7. Merge Tobu Bus if seed available
-    if tobu_bus_seed_path and tobu_bus_seed_path.exists():
-        print(f"Merging Tobu Bus seed into {output_db_path}...")
-        merge_seed_into_db(
-            output_db_path,
-            tobu_bus_seed_path,
-            prefix="ODPT_TOBU_BUS:",
-            version=tobu_bus_version,
-            version_key="tobu-bus.version"
-        )
-    else:
-        print("Notice: Tobu Bus seed not provided; keeping existing Tobu Bus records if present.")
-
-    # 8. Integrity & summary
+    # Integrity & summary
     conn = sqlite3.connect(str(output_db_path))
     try:
         check = conn.execute("PRAGMA integrity_check").fetchone()[0]
@@ -538,6 +488,16 @@ def main():
                         help='Tobu Rail bundle')
     parser.add_argument('--tobu-bus-bundle', type=Path, default=ROOT / 'app/src/main/assets/bootstrap/tobu-bus.bundle',
                         help='Tobu Bus bundle')
+    parser.add_argument('--tokyu-bundle', type=Path, default=ROOT / 'app/src/main/assets/bootstrap/tokyu.bundle',
+                        help='Tokyu Rail bundle')
+    parser.add_argument('--toei-bundle', type=Path, default=ROOT / 'app/src/main/assets/bootstrap/toei.bundle',
+                        help='Toei Rail & Bus bundle')
+    parser.add_argument('--kanachu-bus-bundle', type=Path, default=ROOT / 'app/src/main/assets/bootstrap/kanachu-bus.bundle',
+                        help='Kanachu Bus bundle')
+    parser.add_argument('--keikyu-bundle', type=Path, default=ROOT / 'app/src/main/assets/bootstrap/keikyu.bundle',
+                        help='Keikyu Rail bundle')
+    parser.add_argument('--chuo-main-bundle', type=Path, default=ROOT / 'app/src/main/assets/bootstrap/chuo_main.bundle',
+                        help='JR Chuo Main Line bundle')
     parser.add_argument('--output-dir', type=Path, default=ROOT / 'build/transit-dist',
 
                         help='Output directory for generated release artifacts')
@@ -684,6 +644,27 @@ def main():
         print("Notice: No Tobu Bus bundle found; existing records in base DB will be retained.")
         tobu_bus_seed_file = None
 
+    def resolve_static_bundle(bundle_arg: Path | None, seed_filename: str, info_filename: str, label: str) -> tuple[Path | None, str]:
+        if bundle_arg and bundle_arg.exists():
+            raw = gzip.decompress(bundle_arg.read_bytes())
+            seed_file = args.output_dir / seed_filename
+            seed_file.write_bytes(raw)
+            info_path = ROOT / f'app/src/main/assets/bootstrap/{info_filename}'
+            if info_path.exists():
+                info = json.loads(info_path.read_text(encoding='utf-8'))
+                ver = info.get('sha256', '') or hashlib.sha256(raw).hexdigest()
+            else:
+                ver = hashlib.sha256(raw).hexdigest()
+            return seed_file, ver
+        print(f"Notice: No {label} bundle found; existing records in base DB will be retained.")
+        return None, ""
+
+    tokyu_seed_file, tokyu_version = resolve_static_bundle(args.tokyu_bundle, "tokyu-rail-seed.db", "tokyu-info.json", "Tokyu Rail")
+    toei_seed_file, toei_version = resolve_static_bundle(args.toei_bundle, "toei-seed.db", "toei-info.json", "Toei Rail & Bus")
+    kanachu_bus_seed_file, kanachu_bus_version = resolve_static_bundle(args.kanachu_bus_bundle, "kanachu-bus-seed.db", "kanachu-bus-info.json", "Kanachu Bus")
+    keikyu_seed_file, keikyu_version = resolve_static_bundle(args.keikyu_bundle, "keikyu-rail-seed.db", "keikyu-info.json", "Keikyu Rail")
+    chuo_main_seed_file, chuo_main_version = resolve_static_bundle(args.chuo_main_bundle, "chuo-main-seed.db", "chuo_main-info.json", "JR Chuo Main Line")
+
     # 9. Build integrated DB
     output_db = args.output_dir / "timetable.db"
     print(f"Integrating into {output_db}...")
@@ -703,6 +684,16 @@ def main():
         tobu_version=tobu_version,
         tobu_bus_seed_path=tobu_bus_seed_file,
         tobu_bus_version=tobu_bus_version,
+        tokyu_seed_path=tokyu_seed_file,
+        tokyu_version=tokyu_version,
+        toei_seed_path=toei_seed_file,
+        toei_version=toei_version,
+        kanachu_bus_seed_path=kanachu_bus_seed_file,
+        kanachu_bus_version=kanachu_bus_version,
+        keikyu_seed_path=keikyu_seed_file,
+        keikyu_version=keikyu_version,
+        chuo_main_seed_path=chuo_main_seed_file,
+        chuo_main_version=chuo_main_version,
         output_db_path=output_db
     )
 

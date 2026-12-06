@@ -1,8 +1,28 @@
 package com.example.offlinetransitmap
 
 import android.location.Location
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -22,6 +42,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
@@ -31,6 +52,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -204,8 +227,8 @@ fun CarSpeedometer(
     modifier: Modifier = Modifier
 ) {
     val animatedSpeed by animateFloatAsState(
-        targetValue = speedKmh.coerceAtLeast(0f),
-        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+        targetValue = if (speedKmh < 0.8f) 0f else speedKmh.coerceAtLeast(0f),
+        animationSpec = tween(durationMillis = 950, easing = LinearOutSlowInEasing),
         label = "SpeedometerAnim"
     )
 
@@ -405,26 +428,89 @@ fun CompassBadge(bearing: Double, modifier: Modifier = Modifier) {
     }
 }
 
-// 上部ターンバイターン案内カード
+// Googleマップ風の都道府県道（青六角形）・国道（青おにぎり型）番号バッジ
+@Composable
+fun RoadRouteNumberShield(
+    routeNumber: String,
+    isNational: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .height(23.dp)
+            .widthIn(min = 30.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+            val w = size.width
+            val h = size.height
+            val path = Path().apply {
+                if (isNational) {
+                    // 国道のおにぎり型シールド
+                    moveTo(w * 0.12f, h * 0.10f)
+                    lineTo(w * 0.88f, h * 0.10f)
+                    quadraticTo(w * 0.98f, h * 0.12f, w * 0.92f, h * 0.45f)
+                    lineTo(w * 0.58f, h * 0.92f)
+                    quadraticTo(w * 0.50f, h * 1.00f, w * 0.42f, h * 0.92f)
+                    lineTo(w * 0.08f, h * 0.45f)
+                    quadraticTo(w * 0.02f, h * 0.12f, w * 0.12f, h * 0.10f)
+                    close()
+                } else {
+                    // 都道府県道の六角形ヘキサゴン（Googleマップ完全準拠）
+                    val sideInset = w * 0.20f
+                    moveTo(sideInset, 1.dp.toPx())
+                    lineTo(w - sideInset, 1.dp.toPx())
+                    lineTo(w - 1.dp.toPx(), h * 0.5f)
+                    lineTo(w - sideInset, h - 1.dp.toPx())
+                    lineTo(sideInset, h - 1.dp.toPx())
+                    lineTo(1.dp.toPx(), h * 0.5f)
+                    close()
+                }
+            }
+            drawPath(
+                path = path,
+                color = if (isNational) Color(0xFF1E40AF) else Color(0xFF2563EB)
+            )
+            drawPath(
+                path = path,
+                color = Color.White.copy(alpha = 0.92f),
+                style = Stroke(width = 1.4.dp.toPx(), join = StrokeJoin.Round)
+            )
+        }
+        Text(
+            text = routeNumber,
+            color = Color.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Black,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 7.dp),
+            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+        )
+    }
+}
+
+// 上部ターンバイターン案内カード (Googleマップ風: 距離 / 交差点名 / [521] 陣馬街道へ)
 @Composable
 internal fun TopManeuverCard(
     guidance: Guidance?,
+    itinerary: Itinerary? = NavigationState.itinerary,
+    location: Location? = NavigationState.location,
+    remainingPath: List<Pair<Double, Double>>? = NavigationState.remainingPath,
     modifier: Modifier = Modifier
 ) {
+    val isRoadMode = guidance == null || guidance.kind == GuidanceKind.WALK || guidance.kind == GuidanceKind.BICYCLE
+    val liveRoad = remember(itinerary, location?.latitude, location?.longitude, remainingPath, guidance?.kind) {
+        if (isRoadMode) {
+            val m = if (guidance?.kind == GuidanceKind.BICYCLE) TravelMode.BICYCLE else TravelMode.WALK
+            RoadTurnByTurnEngine.resolveLiveState(itinerary, location, remainingPath, m)
+        } else null
+    }
+
     Column(modifier = modifier.fillMaxWidth()) {
         Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xF2080E1A)),
-            shape = RoundedCornerShape(22.dp),
-            border = BorderStroke(
-                1.2.dp,
-                Brush.horizontalGradient(
-                    listOf(
-                        Color(0x4400E5FF),
-                        Color(0x2238BDF8),
-                        Color(0x4400E676)
-                    )
-                )
-            ),
+            colors = CardDefaults.cardColors(containerColor = Color(0xF21B222C)),
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(0.8.dp, Color(0x33CBD5E1)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -433,113 +519,129 @@ internal fun TopManeuverCard(
             ) {
                 val isRerouting = NavigationState.isRerouting
 
-                // 左: マニューバーアイコンプレート
                 Box(
-                    modifier = Modifier
-                        .size(60.dp)
-                        .background(
-                            if (isRerouting) Color(0x33FF9100) else Color(0x1F00E5FF),
-                            RoundedCornerShape(16.dp)
-                        )
-                        .border(
-                            1.dp,
-                            if (isRerouting) Color(0x66FF9100) else Color(0x3D00E5FF),
-                            RoundedCornerShape(16.dp)
-                        ),
+                    modifier = Modifier.size(54.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     if (isRerouting) {
-                        Text("🔄", fontSize = 32.sp)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(28.dp),
+                            color = Color.White,
+                            strokeWidth = 2.5.dp
+                        )
+                    } else if (liveRoad != null) {
+                        ManeuverIcon(liveRoad.primaryManeuver, modifier = Modifier.size(50.dp))
                     } else {
                         when (guidance?.kind) {
                             GuidanceKind.WALK, GuidanceKind.BICYCLE -> {
-                                ManeuverIcon(guidance.maneuver, modifier = Modifier.size(46.dp))
+                                ManeuverIcon(guidance.maneuver, modifier = Modifier.size(48.dp))
                             }
-                            GuidanceKind.WAIT -> Text("🚏", fontSize = 32.sp)
-                            GuidanceKind.RIDE -> Text("🚌", fontSize = 32.sp)
-                            else -> Text("📍", fontSize = 32.sp)
+                            GuidanceKind.WAIT -> Text("待", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            GuidanceKind.RIDE -> Text("乗", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            else -> Text("着", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
 
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(12.dp))
 
-                // 中央: 曲がり角の案内と方面
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isRerouting) "ルートを再探索中..." else (guidance?.title ?: "案内を準備しています"),
-                        color = Color.White,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold,
-                        lineHeight = 23.sp
-                    )
                     if (isRerouting) {
+                        Text(
+                            text = "ルートを再計算中…",
+                            color = Color.White,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            text = "新しい最適ルートを計算しています",
-                            color = Color(0xFFFFB74D),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            lineHeight = 16.sp
+                            text = "現在地から経路を更新しています",
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 12.5.sp
                         )
-                    } else if (guidance != null && guidance.subtitle.isNotBlank()) {
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = guidance.subtitle,
-                            color = Color(0xFF94A3B8),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            lineHeight = 16.sp
-                        )
-                    }
-                }
+                    } else if (liveRoad != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = distLabel(liveRoad.distanceToNextTurnMeters),
+                                color = Color(0xFFE2E8F0),
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Surface(
+                                color = Color(0xFF283548),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = liveRoad.primaryTurnVerb,
+                                    color = Color(0xFF93C5FD),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
 
-                // 右: 曲がり角までの距離（大きな数字＋単位）
-                val meters = guidance?.distanceMeters
-                if (meters != null && !isRerouting) {
-                    Spacer(Modifier.width(8.dp))
-                    Column(horizontalAlignment = Alignment.End) {
-                        if (meters >= 1000) {
-                            val kmStr = String.format("%.1f", meters / 1000.0)
-                            Row(verticalAlignment = Alignment.Bottom) {
-                                Text(
-                                    text = kmStr,
-                                    color = Color.White,
-                                    fontSize = 28.sp,
-                                    fontWeight = FontWeight.Black
-                                )
-                                Text(
-                                    text = " km",
-                                    color = Color(0xFF00E5FF),
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(bottom = 3.dp)
-                                )
-                            }
-                        } else {
-                            Row(verticalAlignment = Alignment.Bottom) {
-                                Text(
-                                    text = "$meters",
-                                    color = Color.White,
-                                    fontSize = 30.sp,
-                                    fontWeight = FontWeight.Black
-                                )
-                                Text(
-                                    text = " m",
-                                    color = Color(0xFF00E5FF),
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(bottom = 3.dp)
+                        Spacer(Modifier.height(3.dp))
+
+                        // 2段目: 交差点名・ランドマーク名 (例: 川原宿)
+                        Text(
+                            text = liveRoad.primaryHeadline,
+                            color = Color.White,
+                            fontSize = 25.sp,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            lineHeight = 28.sp
+                        )
+
+                        Spacer(Modifier.height(5.dp))
+
+                        // 3段目: 六角形道路番号バッジ [521] ＋ 進む道路名 (例: 陣馬街道へ)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            if (!liveRoad.targetRouteNumber.isNullOrBlank()) {
+                                RoadRouteNumberShield(
+                                    routeNumber = liveRoad.targetRouteNumber,
+                                    isNational = liveRoad.targetIsNational
                                 )
                             }
+                            Text(
+                                text = liveRoad.targetRoadName,
+                                color = Color(0xFFE2E8F0),
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = guidance?.title ?: "案内を準備しています",
+                            color = Color.White,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (guidance != null && guidance.subtitle.isNotBlank()) {
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                text = guidance.subtitle,
+                                color = Color(0xFF94A3B8),
+                                fontSize = 13.sp
+                            )
                         }
                     }
                 }
             }
         }
 
-        // 次の行動カプセル (存在する場合)
-        if (guidance != null && guidance.next.isNotBlank()) {
+        // 下段の「その先」予告カプセル
+        val nextCapsuleText = liveRoad?.secondaryNextStepText ?: guidance?.next.orEmpty()
+        if (nextCapsuleText.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
             Surface(
                 color = Color(0xE60F172A),
@@ -559,10 +661,12 @@ internal fun TopManeuverCard(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = guidance.next,
+                        text = nextCapsuleText,
                         color = Color(0xFFE2E8F0),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -570,43 +674,122 @@ internal fun TopManeuverCard(
     }
 }
 
-// 下部ナビゲーションダッシュボード
+// 現在地から最終目的地までの残り総距離(m)をリアルタイム計算
+fun calcRealtimeRemainingMeters(
+    location: Location?,
+    remainingPath: List<Pair<Double, Double>>?,
+    itinerary: Itinerary?,
+    guidance: Guidance?
+): Int {
+    guidance?.remainingRoadMeters?.takeIf { it > 0 }?.let { return it }
+
+    if (!remainingPath.isNullOrEmpty() && remainingPath.size >= 2) {
+        var sum = 0
+        for (i in 0 until remainingPath.size - 1) {
+            sum += calcDistanceMeters(
+                remainingPath[i].first, remainingPath[i].second,
+                remainingPath[i + 1].first, remainingPath[i + 1].second
+            )
+        }
+        if (sum > 0) return sum
+    }
+
+    val legs = itinerary?.legs ?: return guidance?.distanceMeters ?: 0
+    val allPts = legs.flatMap { it.path }
+    if (allPts.size >= 2) {
+        val startIdx = if (location != null) {
+            findClosestSegment(location.latitude, location.longitude, allPts).first
+        } else 0
+        var sum = 0
+        if (location != null && startIdx < allPts.size) {
+            sum += calcDistanceMeters(
+                location.latitude, location.longitude,
+                allPts[startIdx].first, allPts[startIdx].second
+            )
+        }
+        for (i in startIdx until allPts.size - 1) {
+            sum += calcDistanceMeters(
+                allPts[i].first, allPts[i].second,
+                allPts[i + 1].first, allPts[i + 1].second
+            )
+        }
+        return sum
+    }
+    return guidance?.distanceMeters ?: 0
+}
+
+// 下部ナビゲーションダッシュボード (Googleマップ風の上スワイプ展開対応)
 @Composable
 private fun BottomNavigationDashboard(
     guidance: Guidance?,
+    itinerary: Itinerary?,
+    location: Location?,
+    remainingPath: List<Pair<Double, Double>>?,
     mapBearing: Double,
+    isExpanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
     onStop: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var dragAccumulated by remember { mutableFloatStateOf(0f) }
+    val remainingMeters = remember(location?.latitude, location?.longitude, remainingPath, itinerary, guidance) {
+        calcRealtimeRemainingMeters(location, remainingPath, itinerary, guidance)
+    }
+
+    BackHandler(enabled = isExpanded) {
+        onExpandedChange(false)
+    }
+
     Surface(
-        color = Color(0xF5080E1A),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        border = BorderStroke(1.dp, Color(0x2E38BDF8)),
-        modifier = modifier.fillMaxWidth()
+        color = Color(0xF5111827),
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        border = BorderStroke(0.8.dp, Color(0x2E94A3B8)),
+        modifier = modifier
+            .fillMaxWidth()
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = { dragAccumulated = 0f },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        dragAccumulated += dragAmount
+                    },
+                    onDragEnd = {
+                        if (dragAccumulated < -35f) {
+                            onExpandedChange(true)
+                        } else if (dragAccumulated > 35f) {
+                            onExpandedChange(false)
+                        }
+                        dragAccumulated = 0f
+                    }
+                )
+            }
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // 最上部のグローアクセントライン
+            // スワイプハンドルバー
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.5.dp)
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(
-                                Color(0x0000E5FF),
-                                Color(0xFF00E5FF),
-                                Color(0xFF00E676),
-                                Color(0x0000E676)
-                            )
-                        )
-                    )
-            )
+                    .clickable { onExpandedChange(!isExpanded) }
+                    .padding(top = 6.dp, bottom = 2.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.28f))
+                )
+            }
 
             Row(
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onExpandedChange(!isExpanded) }
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 左: 終了ボタン (洗練されたクリムゾンガラスサークル)
+                // 左: 終了ボタン
                 Box(
                     modifier = Modifier
                         .size(48.dp)
@@ -630,14 +813,14 @@ private fun BottomNavigationDashboard(
                                 Text(
                                     text = "$h",
                                     color = Color(0xFF00E676),
-                                    fontSize = 36.sp,
+                                    fontSize = 34.sp,
                                     fontWeight = FontWeight.Black,
-                                    lineHeight = 36.sp
+                                    lineHeight = 34.sp
                                 )
                                 Text(
                                     text = " 時間",
                                     color = Color(0xFF00E676),
-                                    fontSize = 16.sp,
+                                    fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(bottom = 4.dp, end = 2.dp)
                                 )
@@ -645,14 +828,14 @@ private fun BottomNavigationDashboard(
                                     Text(
                                         text = "$m",
                                         color = Color(0xFF00E676),
-                                        fontSize = 36.sp,
+                                        fontSize = 34.sp,
                                         fontWeight = FontWeight.Black,
-                                        lineHeight = 36.sp
+                                        lineHeight = 34.sp
                                     )
                                     Text(
                                         text = " 分",
                                         color = Color(0xFF00E676),
-                                        fontSize = 16.sp,
+                                        fontSize = 15.sp,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(bottom = 4.dp)
                                     )
@@ -661,24 +844,23 @@ private fun BottomNavigationDashboard(
                                 Text(
                                     text = "${guidance.remainingMinutes}",
                                     color = Color(0xFF00E676),
-                                    fontSize = 36.sp,
+                                    fontSize = 34.sp,
                                     fontWeight = FontWeight.Black,
-                                    lineHeight = 36.sp
+                                    lineHeight = 34.sp
                                 )
                                 Text(
                                     text = " 分",
                                     color = Color(0xFF00E676),
-                                    fontSize = 16.sp,
+                                    fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(bottom = 4.dp)
                                 )
                             }
-                            val roadM = guidance.remainingRoadMeters
-                            if (roadM != null) {
+                            if (remainingMeters > 0) {
                                 Text(
-                                    text = " · ${distLabel(roadM)}",
+                                    text = " · ${distLabel(remainingMeters)}",
                                     color = Color.White,
-                                    fontSize = 19.sp,
+                                    fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(bottom = 4.dp, start = 4.dp)
                                 )
@@ -689,7 +871,7 @@ private fun BottomNavigationDashboard(
                             Text(
                                 text = "到着 ${hm(guidance.arrival)}",
                                 color = Color(0xFF94A3B8),
-                                fontSize = 14.sp,
+                                fontSize = 13.5.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                             val modeIcon = if (guidance.kind == GuidanceKind.BICYCLE) " 🚲" else " 🚶"
@@ -705,8 +887,86 @@ private fun BottomNavigationDashboard(
 
                 Spacer(Modifier.weight(1f))
 
-                // 右: デジタルコンパス (自動車ナビのインジケーター)
+                // 右: デジタルコンパス
                 CompassBadge(bearing = mapBearing)
+            }
+
+            // 自転車ナビ専用: リアルタイム・サイクルコンピュータ（速度計・走行距離・消費カロリー・巡航ペース切替）
+            val isBikeNav = guidance?.kind == GuidanceKind.BICYCLE ||
+                itinerary?.routeKey?.startsWith("bike_direct") == true ||
+                itinerary?.legs?.any { it.lineName == "自転車" } == true
+            if (isBikeNav) {
+                val navContext = LocalContext.current
+                var bikePacePreset by remember { mutableStateOf(BicyclePacePreset.STANDARD) }
+                val liveSpeedKmh = if (location != null && location.hasSpeed()) {
+                    (location.speed * 3.6f).coerceIn(0f, 99.9f)
+                } else 0f
+                val totalPlannedMeters = remember(itinerary) {
+                    itinerary?.legs?.sumOf { it.walkMeters } ?: 0
+                }
+                val tripMeters = (totalPlannedMeters - remainingMeters).coerceAtLeast(0)
+
+                // 自転車ナビ中の生活道路・標識・起伏リアルタイム解析（ルート開始時にバックグラウンドで1回だけ計算）
+                var bikeAnalysis by remember(itinerary) { mutableStateOf<BicycleRouteAnalysis?>(null) }
+                LaunchedEffect(itinerary) {
+                    val leg = itinerary?.legs?.firstOrNull()
+                    val path = leg?.path.orEmpty()
+                    if (path.size >= 2) {
+                        bikeAnalysis = withContext(Dispatchers.IO) {
+                            val steps = RoadTurnByTurnEngine.generateSteps(
+                                path = path,
+                                mode = TravelMode.BICYCLE,
+                                originName = "出発地",
+                                destName = "目的地"
+                            )
+                            BicycleRoadGuidanceEnricher.analyzeRoute(
+                                context = navContext,
+                                path = path,
+                                rawSteps = steps,
+                                roadRouter = RoadRouter.open(navContext),
+                                poiDb = PoiDatabase.open(navContext)?.db
+                            )
+                        }
+                    } else {
+                        bikeAnalysis = null
+                    }
+                }
+
+                val activeBikeStep = remember(bikeAnalysis, tripMeters) {
+                    val steps = bikeAnalysis?.steps.orEmpty()
+                    if (steps.isEmpty()) null
+                    else steps.lastOrNull { it.step.distanceFromStartMeters <= tripMeters + 40 } ?: steps.first()
+                }
+                if (activeBikeStep != null) {
+                    Spacer(Modifier.height(8.dp))
+                    BicycleLiveRoadAlertStrip(activeStep = activeBikeStep)
+                }
+
+                Spacer(Modifier.height(10.dp))
+                BicycleCycleComputerBar(
+                    currentSpeedKmh = liveSpeedKmh,
+                    tripMeters = tripMeters,
+                    remainingMeters = remainingMeters,
+                    pacePreset = bikePacePreset,
+                    onTogglePace = { bikePacePreset = bikePacePreset.next() }
+                )
+            }
+
+            // 上スワイプ展開時の経路＆距離詳細シート
+            AnimatedVisibility(
+                visible = isExpanded && itinerary != null,
+                enter = expandVertically(animationSpec = tween(280, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
+                exit = shrinkVertically(animationSpec = tween(240, easing = FastOutSlowInEasing)) + fadeOut(tween(150))
+            ) {
+                if (itinerary != null) {
+                    NavExpandedRouteSheetContent(
+                        itinerary = itinerary,
+                        guidance = guidance,
+                        location = location,
+                        remainingMeters = remainingMeters,
+                        onCloseSheet = { onExpandedChange(false) }
+                    )
+                }
             }
         }
     }
@@ -726,942 +986,24 @@ private fun stationNameToRomaji(name: String): String {
     return dict[clean] ?: clean
 }
 
-// バス停留所名から英語表記を生成
-private fun busStopRomaji(name: String): String {
-    val clean = name.replace("（バス）", "").replace("停留所", "").trim()
-    val fullMap = mapOf(
-        "美山町" to "Miyamacho",
-        "萩園" to "Hagizono",
-        "縄切" to "Nagire",
-        "恩方ターミナル" to "Ongata- bus terminal",
-        "恩方営業所" to "Ongata-bus office",
-        "恩方上宿" to "Ongata-uejuku",
-        "川原宿大橋" to "Kawarajuku-ohashi Bridge",
-        "川原宿" to "Kawarajuku",
-        "陣馬高原下" to "Jimba-Kogen-shita",
-        "羽村駅西" to "Hamura-eki Nishi",
-        "福生駅" to "Fussa Station",
-        "八王子駅北口" to "Hachioji Sta. North",
-        "高尾駅南口" to "Takao Sta. South"
-    )
-    fullMap[clean]?.let { return it }
-
-    val dict = mapOf(
-        "新宿" to "Shinjuku", "東京" to "Tokyo", "渋谷" to "Shibuya", "池袋" to "Ikebukuro",
-        "立川" to "Tachikawa", "八王子" to "Hachioji", "高尾" to "Takao", "高尾山口" to "Takaosanguchi",
-        "福生" to "Fussa", "羽村" to "Hamura", "小作" to "Ozaku", "河辺" to "Kabe", "青梅" to "Ome",
-        "拝島" to "Haijima", "昭島" to "Akishima", "秋川" to "Akigawa", "武蔵五日市" to "Itsukaichi",
-        "恩方" to "Ongata", "戸吹" to "Tobuki", "楢原町" to "Narahara", "追分" to "Oiwake", "四谷" to "Yotsuya",
-        "創価大学" to "Soka Univ.", "工学院大学" to "Kogakuin Univ.", "中央大学" to "Chuo Univ."
-    )
-    for ((k, v) in dict) {
-        if (clean.startsWith(k)) {
-            val rest = clean.removePrefix(k).trim()
-            val suffix = when {
-                rest.contains("ターミナル") -> "- bus terminal"
-                rest.contains("営業所") -> "-bus office"
-                rest.contains("大橋") -> "-ohashi Bridge"
-                rest.contains("橋") -> " Bridge"
-                rest.contains("上宿") -> "-uejuku"
-                rest.contains("西口") -> " West"
-                rest.contains("東口") -> " East"
-                rest.contains("南口") -> " South"
-                rest.contains("北口") -> " North"
-                rest.contains("駅西") -> "-eki Nishi"
-                rest.contains("駅東") -> "-eki Higashi"
-                rest.contains("駅") -> " Station"
-                rest.contains("入口") -> "-iriguchi"
-                rest.contains("前") -> "-mae"
-                rest.contains("通り") -> "-dori"
-                rest.isNotBlank() -> " $rest"
-                else -> ""
-            }
-            return "$v$suffix"
-        }
-    }
-    return stationNameToRomaji(clean)
-}
-
-// 西東京バスなどの車内LCDモニターに表示される [ 系 統 ▶ ] [ 経 由 ▶ ] [ 行 先 ▶ ] バッジ
-// （アイボリーの長方形本体＋黒文字、右端に西東京バスレッドの三角形シェブロン矢印）
-@Composable
-private fun NishiTokyoBusArrowBadge(
-    label: String,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier.height(28.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .width(66.dp)
-                .fillMaxHeight()
-                .background(
-                    color = Color(0xFFFAF6EE),
-                    shape = RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp)
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = label,
-                color = Color(0xFF181B20),
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = 13.5.sp,
-                letterSpacing = 2.sp
-            )
-        }
-        Canvas(
-            modifier = Modifier
-                .width(11.dp)
-                .fillMaxHeight()
-        ) {
-            val path = Path().apply {
-                moveTo(0f, 0f)
-                lineTo(size.width, size.height / 2f)
-                lineTo(0f, size.height)
-                close()
-            }
-            drawPath(path, color = Color(0xFFC0262D))
-        }
-    }
-}
-
-// 停留所データクラス
-private data class BusMonitorStop(
-    val name: String,
-    val isNext: Boolean,
-    val isTerminus: Boolean,
-    val isAlight: Boolean,
-    val indexInTrip: Int
-)
-
-// 西東京バスなどの車内LCDモニター風案内表示トップカード
-// （画面A: 手前から奥へパースペクティブに広がるルートリボン ＆ 画面B: 系統・経由・行先モニターを一定時間ごとにクロスフェード切替）
+// 路線バス車内LCDモニター風案内表示トップカード（BusLcdMonitorCard へ委譲）
 @Composable
 internal fun BusMonitorTopCard(
     guidance: Guidance?,
     itinerary: Itinerary?,
     location: Location?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    testPhaseOverride: TrainLcdPhase? = null,
+    testStopIndexOverride: Int? = null
 ) {
-    val legs = itinerary?.legs ?: emptyList()
-    val now = LocalDateTime.now()
-    val busLeg = legs.firstOrNull { leg ->
-        !leg.isWalk && leg.lineName != "自転車" &&
-        (leg.arrTime == null || now.isBefore(leg.arrTime.plusMinutes(2)))
-    } ?: legs.firstOrNull { !it.isWalk && it.lineName != "自転車" }
-
-    // バス事業者名 (西東京バス等の表示)
-    val rawOp = busLeg?.operatorLabel ?: ""
-    val operatorName = when {
-        rawOp.contains("西東京") || rawOp.isBlank() -> "西東京バス"
-        rawOp.contains("京王") -> "京王バス"
-        rawOp.contains("都営") -> "都営バス"
-        rawOp.contains("小田急") -> "小田急バス"
-        rawOp.contains("東急") -> "東急バス"
-        rawOp.contains("関東") -> "関東バス"
-        rawOp.contains("神奈中") || rawOp.contains("神奈川中央") -> "神奈中バス"
-        else -> rawOp
-    }
-
-    val rawLineName = busLeg?.lineName?.ifBlank { "路線バス" } ?: "路線バス"
-    val rawHeadsign = busLeg?.headsign?.trim() ?: ""
-    val alightStation = busLeg?.toName ?: ""
-
-    // 停留所リスト (intermediateStops を活用)
-    val rawStops = if (busLeg != null && busLeg.intermediateStops.isNotEmpty()) {
-        busLeg.intermediateStops
-    } else if (busLeg != null) {
-        listOf(busLeg.fromName, busLeg.toName)
-    } else {
-        listOf("乗車停留所", "降車停留所")
-    }
-    // 重複を隣接除去
-    val allStops = remember(rawStops) {
-        val list = ArrayList<String>()
-        for (s in rawStops) {
-            if (list.isEmpty() || list.last() != s) list.add(s)
-        }
-        list
-    }
-
-    // 1. 系統番号の抽出 (例: 福30, 陣01, 八01, 01)
-    val routeNumber = remember(busLeg, rawLineName, rawHeadsign) {
-        if (busLeg == null) return@remember "福30"
-        val combined = "${busLeg.lineName} ${busLeg.headsign} ${busLeg.trainType}"
-        val pattern = Regex("""([一-龥ぁ-んァ-ヶa-zA-Z]{1,3}\s*\d{1,3}[-a-zA-Z\d]*)""")
-        val match = pattern.find(combined)
-        if (match != null && match.value.isNotBlank()) {
-            return@remember match.value.replace(" ", "")
-        }
-        val numMatch = Regex("""(\d{1,3}[-a-zA-Z\d]*)""").find(combined)
-        if (numMatch != null && numMatch.value.isNotBlank()) {
-            return@remember numMatch.value
-        }
-        val clean = busLeg.lineName
-            .replace("西東京バス", "")
-            .replace("路線バス", "")
-            .replace("バス", "")
-            .replace("系統", "")
-            .trim()
-        if (clean.isNotBlank()) clean.take(6) else "福30"
-    }
-
-    // 2. 経由地の抽出 (例: 羽村駅西)
-    val viaName = remember(busLeg, rawHeadsign, allStops) {
-        if (busLeg == null) return@remember "羽村駅西"
-        val viaMatch = Regex("""([^\s（(]+)経由""").find(rawHeadsign)
-        if (viaMatch != null) {
-            val v = viaMatch.groupValues[1]
-                .replace("（バス）", "")
-                .replace("停留所", "")
-                .trim()
-            if (v.isNotBlank()) return@remember v
-        }
-        val candidates = allStops.filter { it != busLeg.fromName && it != busLeg.toName }
-        if (candidates.isNotEmpty()) {
-            val prio = candidates.firstOrNull {
-                it.contains("駅") || it.contains("口") || it.contains("団地") ||
-                it.contains("前") || it.contains("通り") || it.contains("高校")
-            } ?: candidates[candidates.size / 2]
-            val v = prio.replace("（バス）", "").replace("停留所", "").trim()
-            if (v.isNotBlank()) return@remember v
-        }
-        if (busLeg.fromName.contains("羽村") || busLeg.toName.contains("福生")) {
-            "羽村駅西"
-        } else if (candidates.isNotEmpty()) {
-            candidates.first().replace("（バス）", "").trim()
-        } else {
-            "直行"
-        }
-    }
-
-    // 3. 行先の抽出 (例: 福生駅)
-    val destinationName = remember(busLeg, rawHeadsign) {
-        val raw = if (rawHeadsign.isNotBlank()) rawHeadsign else (busLeg?.toName ?: "福生駅")
-        val cleaned = raw
-            .replace(Regex("""[（(].*?[）)]"""), "")
-            .replace(Regex("""経由.*"""), "")
-            .replace("行", "")
-            .replace("方面", "")
-            .replace("（バス）", "")
-            .replace("停留所", "")
-            .trim()
-        cleaned.ifBlank { busLeg?.toName?.replace("（バス）", "")?.trim() ?: "福生駅" }
-    }
-
-    // 現在地と各停留所座標から、次の停留所のインデックス(nextStopIdx)を判定
-    val stopCoords = busLeg?.stopCoords ?: emptyList()
-    val isRiding = guidance?.kind == GuidanceKind.RIDE
-
-    val nextStopIdx = remember(location, busLeg, guidance) {
-        if (!isRiding) {
-            0
-        } else if (location != null && stopCoords.size == allStops.size && allStops.size > 1) {
-            var bestIdx = 1
-            var bestDist = Double.MAX_VALUE
-            for (i in 1 until stopCoords.size) {
-                val d = calcDistanceMeters(location.latitude, location.longitude, stopCoords[i].first, stopCoords[i].second)
-                if (d < bestDist) {
-                    bestDist = d.toDouble()
-                    bestIdx = i
-                }
-            }
-            bestIdx.coerceIn(0, allStops.lastIndex)
-        } else if (busLeg?.depTime != null && busLeg.arrTime != null && allStops.size > 1) {
-            val totalSec = Duration.between(busLeg.depTime, busLeg.arrTime).seconds.coerceAtLeast(1)
-            val elapsedSec = Duration.between(busLeg.depTime, now).seconds.coerceAtLeast(0)
-            val frac = (elapsedSec.toFloat() / totalSec).coerceIn(0f, 1f)
-            val estimated = (frac * (allStops.size - 1)).roundToInt()
-            (estimated + 1).coerceIn(1, allStops.lastIndex)
-        } else {
-            if (allStops.size > 1) 1 else 0
-        }
-    }
-
-    // 表示する停留所リスト (路線図用)
-    val terminusName = if (destinationName.isNotBlank()) destinationName else allStops.last()
-    val displayedStops = remember(allStops, nextStopIdx, terminusName, alightStation) {
-        val list = ArrayList<BusMonitorStop>()
-        val nextName = allStops.getOrElse(nextStopIdx) { allStops.last() }
-        list.add(
-            BusMonitorStop(
-                name = nextName,
-                isNext = true,
-                isTerminus = nextName == terminusName,
-                isAlight = nextName == alightStation,
-                indexInTrip = nextStopIdx
-            )
-        )
-
-        var curr = nextStopIdx + 1
-        // 実車写真準拠: 次は + 途中2停留所 + 終点 の計4停留所を表示
-        while (curr < allStops.size && list.size < 3) {
-            val sName = allStops[curr]
-            if (sName != terminusName) {
-                list.add(
-                    BusMonitorStop(
-                        name = sName,
-                        isNext = false,
-                        isTerminus = false,
-                        isAlight = sName == alightStation,
-                        indexInTrip = curr
-                    )
-                )
-            } else {
-                break
-            }
-            curr++
-        }
-
-        if (list.none { it.name == terminusName }) {
-            list.add(
-                BusMonitorStop(
-                    name = terminusName,
-                    isNext = false,
-                    isTerminus = true,
-                    isAlight = terminusName == alightStation,
-                    indexInTrip = allStops.lastIndex
-                )
-            )
-        }
-        list
-    }
-
-    val nextStopName = displayedStops.firstOrNull { it.isNext }?.name ?: alightStation
-    val isNearAlight = (guidance?.distanceMeters != null && guidance.distanceMeters <= 150) ||
-            (guidance?.remainingMinutes != null && guidance.remainingMinutes <= 1)
-
-    // 次のバス停までの推定所要分数 (現在地からの実距離ベース、約1〜5分)
-    val minToNextStop = remember(guidance?.distanceMeters) {
-        val dist = guidance?.distanceMeters ?: 400
-        ((dist / 300f).roundToInt()).coerceIn(1, 6)
-    }
-
-    // 画面切り替え状態 (0: 経由地モニター画面, 1: 系統・経由・行先モニター画面)
-    var monitorPage by remember { mutableStateOf(0) }
-
-    // 6秒ごとに画面を自動切り替え
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(6000L)
-            monitorPage = (monitorPage + 1) % 2
-        }
-    }
-
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF16191D)),
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(2.dp, Color(0xFF26303E)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable {
-                // タップで即時切り替え
-                monitorPage = (monitorPage + 1) % 2
-            }
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // メインモニター領域 (Crossfadeで経由地画面と系統案内画面をスムーズに切り替え)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(215.dp)
-            ) {
-                Crossfade(
-                    targetState = monitorPage,
-                    animationSpec = tween(durationMillis = 600),
-                    label = "BusMonitorPageCrossfade"
-                ) { page ->
-                    if (page == 0) {
-                        // ── 画面A: 経由地モニター (実車写真 20261015_203614 完全再現) ──
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color(0xFF0D0F12))
-                        ) {
-                            // 最上部ヘッダー: アイボリー背景 ＆ 中央「経由地 ｜ VIA」 ＆ 下部赤ライン (実車写真完全準拠)
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(Color(0xFFFAF6EE))
-                                        .padding(vertical = 5.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = "経由地",
-                                            color = Color(0xFF111827),
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 14.sp,
-                                            letterSpacing = 1.sp
-                                        )
-                                        Text(
-                                            text = "｜",
-                                            color = Color(0xFF94A3B8),
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Light
-                                        )
-                                        Text(
-                                            text = "VIA",
-                                            color = Color(0xFF111827),
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 14.sp,
-                                            letterSpacing = 2.sp
-                                        )
-                                    }
-                                }
-
-                                // ヘッダー下部の西東京バスレッドライン
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(2.5.dp)
-                                        .background(Color(0xFFC0262D))
-                                )
-                            }
-
-                            // モニターボディ: シャンパンゴールドリボン ＆ 赤/クリーム水平ライン ＆ 停留所行 (実車写真同様4停留所)
-                            val stopsReversed = remember(displayedStops) { displayedStops.reversed() }
-                            val nStops = stopsReversed.size.coerceAtLeast(1)
-
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                            ) {
-                                // 背景 Canvas: シャンパンゴールドリボン ＋ 進行方向黄色シェブロン ＋ 水平ライン ＋ リングマーカー
-                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                    val w = size.width
-                                    val h = size.height
-                                    val itemH = h / nStops
-
-                                    // ベジェ曲線の定義 (手前左下から奥右上へ滑らかに流れるルート帯)
-                                    val p0 = Offset(x = 28.dp.toPx(), y = (nStops - 1 + 0.54f) * itemH)
-                                    val c1 = Offset(x = 26.dp.toPx(), y = h * 0.58f)
-                                    val c2 = Offset(x = 38.dp.toPx(), y = h * 0.28f)
-                                    val p1 = Offset(x = 52.dp.toPx(), y = 0.54f * itemH)
-
-                                    val startRibbonW = 22.dp.toPx()
-                                    val endRibbonW = 16.dp.toPx()
-
-                                    fun cubicBezier(t: Float): Offset {
-                                        val u = 1f - t
-                                        val tt = t * t
-                                        val uu = u * u
-                                        val uuu = uu * u
-                                        val ttt = tt * t
-                                        val x = uuu * p0.x + 3 * uu * t * c1.x + 3 * u * tt * c2.x + ttt * p1.x
-                                        val y = uuu * p0.y + 3 * uu * t * c1.y + 3 * u * tt * c2.y + ttt * p1.y
-                                        return Offset(x, y)
-                                    }
-
-                                    fun cubicTangent(t: Float): Offset {
-                                        val u = 1f - t
-                                        val dx = 3 * u * u * (c1.x - p0.x) + 6 * u * t * (c2.x - c1.x) + 3 * t * t * (p1.x - c2.x)
-                                        val dy = 3 * u * u * (c1.y - p0.y) + 6 * u * t * (c2.y - c1.y) + 3 * t * t * (p1.y - c2.y)
-                                        val len = kotlin.math.hypot(dx, dy).coerceAtLeast(0.001f)
-                                        return Offset(dx / len, dy / len)
-                                    }
-
-                                    // 1. シャンパンゴールドのリボンポリゴン
-                                    val steps = 30
-                                    val leftEdge = ArrayList<Offset>()
-                                    val rightEdge = ArrayList<Offset>()
-                                    for (i in 0..steps) {
-                                        val t = i / steps.toFloat()
-                                        val center = cubicBezier(t)
-                                        val tan = cubicTangent(t)
-                                        val norm = Offset(-tan.y, tan.x)
-                                        val halfW = (startRibbonW + (endRibbonW - startRibbonW) * t) / 2f
-                                        leftEdge.add(center + norm * halfW)
-                                        rightEdge.add(center - norm * halfW)
-                                    }
-
-                                    val ribbonPath = Path().apply {
-                                        if (leftEdge.isNotEmpty()) {
-                                            moveTo(leftEdge.first().x, leftEdge.first().y)
-                                            for (k in 1 until leftEdge.size) lineTo(leftEdge[k].x, leftEdge[k].y)
-                                            for (k in rightEdge.indices.reversed()) lineTo(rightEdge[k].x, rightEdge[k].y)
-                                            close()
-                                        }
-                                    }
-
-                                    // 実車写真に合わせたシャンパンゴールドグラデーション
-                                    drawPath(
-                                        path = ribbonPath,
-                                        brush = Brush.verticalGradient(
-                                            colors = listOf(Color(0xFFE4D7B8), Color(0xFFD6C59E), Color(0xFFC7B387))
-                                        )
-                                    )
-
-                                    // リボンの輪郭線 (上品なハイライトエッジ)
-                                    val borderPath = Path().apply {
-                                        if (leftEdge.isNotEmpty()) {
-                                            moveTo(leftEdge.first().x, leftEdge.first().y)
-                                            for (k in 1 until leftEdge.size) lineTo(leftEdge[k].x, leftEdge[k].y)
-                                        }
-                                    }
-                                    drawPath(
-                                        path = borderPath,
-                                        color = Color(0xFFB5A173),
-                                        style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
-                                    )
-
-                                    // 2. 進行方向を向いた黄色シェブロン ^ ^ (実車写真 20261015_203614 完全再現: 美山町と萩園の間に配置)
-                                    // 萩園 (i=1) と美山町 (i=0) の中間 Y 座標 (itemH 付近) に配置
-                                    val targetChevY = itemH * 1.0f
-                                    var loC = 0.0f
-                                    var hiC = 1.0f
-                                    for (iter in 0..10) {
-                                        val mid = (loC + hiC) / 2f
-                                        val yMid = cubicBezier(mid).y
-                                        if (yMid > targetChevY) loC = mid else hiC = mid
-                                    }
-                                    val tChev = (loC + hiC) / 2f
-                                    val centerChev = cubicBezier(tChev)
-                                    val tanChev = cubicTangent(tChev)
-                                    // 進行方向単位ベクトル (dy < 0 で上向き)
-                                    val tanLen = kotlin.math.hypot(tanChev.x, tanChev.y).coerceAtLeast(0.001f)
-                                    val dirX = tanChev.x / tanLen
-                                    val dirY = tanChev.y / tanLen
-                                    // 法線ベクトル (右向き)
-                                    val normX = -dirY
-                                    val normY = dirX
-
-                                    // 進行方向 (美山町方向・上) を尖らせた2つの山型シェブロン ^ ^
-                                    for (spacing in listOf(4f, -4f)) {
-                                        val cPt = centerChev + Offset(dirX * spacing.dp.toPx(), dirY * spacing.dp.toPx())
-                                        val tip = cPt + Offset(dirX * 3.8.dp.toPx(), dirY * 3.8.dp.toPx())
-                                        val footL = cPt - Offset(dirX * 2.8.dp.toPx(), dirY * 2.8.dp.toPx()) - Offset(normX * 5.2.dp.toPx(), normY * 5.2.dp.toPx())
-                                        val footR = cPt - Offset(dirX * 2.8.dp.toPx(), dirY * 2.8.dp.toPx()) + Offset(normX * 5.2.dp.toPx(), normY * 5.2.dp.toPx())
-
-                                        val chevPath = Path().apply {
-                                            moveTo(footL.x, footL.y)
-                                            lineTo(tip.x, tip.y)
-                                            lineTo(footR.x, footR.y)
-                                        }
-                                        drawPath(
-                                            path = chevPath,
-                                            color = Color(0xFFFACC15),
-                                            style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                                        )
-                                    }
-
-                                    // 3. 各行の水平ライン ＆ マーカーリングの描画 (実車写真完全準拠)
-                                    val rightMarginPx = 10.dp.toPx()
-                                    val lineEndX = w - rightMarginPx
-
-                                    stopsReversed.forEachIndexed { i, stop ->
-                                        val lineY = (i + 0.54f) * itemH
-
-                                        // 二分探索で lineY に対応するベジェ曲線上の t を求める
-                                        var lo = 0.0f
-                                        var hi = 1.0f
-                                        for (iter in 0..10) {
-                                            val mid = (lo + hi) / 2f
-                                            val yMid = cubicBezier(mid).y
-                                            if (yMid > lineY) lo = mid else hi = mid
-                                        }
-                                        val tFound = (lo + hi) / 2f
-                                        val center = cubicBezier(tFound)
-
-                                        if (stop.isNext) {
-                                            // ── 最下段 (次は: 〇〇) ──
-                                            // 実車写真準拠: 大きな赤リング ⭕ (直径18dp、太さ3.2dp、中はリボン色)
-                                            val ringRadius = 9.dp.toPx()
-                                            val strokeW = 3.2.dp.toPx()
-                                            val lineStartX = center.x + ringRadius
-
-                                            // 赤色水平ライン (太さ2.5dp)
-                                            drawLine(
-                                                color = Color(0xFFD32F2F),
-                                                start = Offset(lineStartX, lineY),
-                                                end = Offset(lineEndX, lineY),
-                                                strokeWidth = 2.5.dp.toPx(),
-                                                cap = StrokeCap.Round
-                                            )
-
-                                            // 赤色リング ⭕ (中抜きでリボンのベージュ色が見える)
-                                            drawCircle(
-                                                color = Color(0xFFD32F2F),
-                                                radius = ringRadius,
-                                                center = center,
-                                                style = Stroke(width = strokeW)
-                                            )
-                                        } else {
-                                            // ── 上段 (途中停留所 ＆ 終点) ──
-                                            // 実車写真準拠: 白リング ○ (中はリボン色)
-                                            val isTopTerminus = i == 0
-                                            val ringRadius = 6.5.dp.toPx()
-                                            val strokeW = 2.dp.toPx()
-                                            val lineStartX = center.x + ringRadius
-
-                                            // クリーム色水平ライン (太さ1.4dp)
-                                            drawLine(
-                                                color = Color(0xFFC8B890),
-                                                start = Offset(lineStartX, lineY),
-                                                end = Offset(lineEndX, lineY),
-                                                strokeWidth = 1.4.dp.toPx(),
-                                                cap = StrokeCap.Round
-                                            )
-
-                                            if (isTopTerminus) {
-                                                // 最上段終点: 写真通りの横長楕円リング ⬭
-                                                val ovalW = 15.dp.toPx()
-                                                val ovalH = 8.5.dp.toPx()
-                                                drawOval(
-                                                    color = Color.White,
-                                                    topLeft = Offset(center.x - ovalW / 2f, lineY - ovalH / 2f),
-                                                    size = Size(ovalW, ovalH),
-                                                    style = Stroke(width = strokeW)
-                                                )
-                                            } else {
-                                                // 途中停留所: 白丸リング ○
-                                                drawCircle(
-                                                    color = Color.White,
-                                                    radius = ringRadius,
-                                                    center = center,
-                                                    style = Stroke(width = strokeW)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // テキスト配置レイヤー (水平ラインの上側に漢字、下側にローマ字を配置し、見切れを根絶)
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(start = 66.dp, end = 10.dp)
-                                ) {
-                                    stopsReversed.forEach { stop ->
-                                        val romajiName = remember(stop.name) { busStopRomaji(stop.name) }
-
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .weight(1f)
-                                        ) {
-                                            // 水平ラインの上側: 漢字停留所名 (下揃え)
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .weight(0.54f),
-                                                contentAlignment = Alignment.BottomStart
-                                            ) {
-                                                if (stop.isNext) {
-                                                    // 最下段: 「次は: 〇〇」 (実車写真準拠: 白特大太字)
-                                                    Row(
-                                                        verticalAlignment = Alignment.Bottom,
-                                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                        modifier = Modifier.padding(bottom = 2.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = "次は: ",
-                                                            color = Color.White,
-                                                            fontSize = 14.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
-                                                        )
-                                                        Text(
-                                                            text = stop.name,
-                                                            color = Color.White,
-                                                            fontSize = 18.5.sp,
-                                                            fontWeight = FontWeight.Black,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                                                            modifier = Modifier.weight(1f, fill = false)
-                                                        )
-                                                        if (stop.isAlight) {
-                                                            Surface(
-                                                                color = Color(0xFFC0262D),
-                                                                shape = RoundedCornerShape(3.dp)
-                                                            ) {
-                                                                Text(
-                                                                    text = "🚏 降車",
-                                                                    color = Color.White,
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    fontSize = 8.5.sp,
-                                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                } else {
-                                                    // 上段: 漢字停留所名 (実車写真準拠: 白太字 16sp)
-                                                    Row(
-                                                        verticalAlignment = Alignment.Bottom,
-                                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                        modifier = Modifier.padding(bottom = 2.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = stop.name,
-                                                            color = Color.White,
-                                                            fontSize = 16.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                                                            modifier = Modifier.weight(1f, fill = false)
-                                                        )
-                                                        if (stop.isTerminus) {
-                                                            Surface(
-                                                                color = Color(0x33EF4444),
-                                                                shape = RoundedCornerShape(3.dp),
-                                                                border = BorderStroke(1.dp, Color(0xFFEF4444))
-                                                            ) {
-                                                                Text(
-                                                                    text = "終点",
-                                                                    color = Color(0xFFFCA5A5),
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    fontSize = 8.sp,
-                                                                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 0.5.dp)
-                                                                )
-                                                            }
-                                                        }
-                                                        if (stop.isAlight) {
-                                                            Surface(
-                                                                color = Color(0xFFC0262D),
-                                                                shape = RoundedCornerShape(3.dp)
-                                                            ) {
-                                                                Text(
-                                                                    text = "🚏 降車",
-                                                                    color = Color.White,
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    fontSize = 8.sp,
-                                                                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 0.5.dp)
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            // 水平ラインの下側: ローマ字停留所名 (上揃え ＆ 見切れ防止ディセンダー対応)
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .weight(0.46f)
-                                                    .padding(top = 2.dp),
-                                                contentAlignment = Alignment.TopStart
-                                            ) {
-                                                if (stop.isNext) {
-                                                    val nextRomajiText = "NEXT: $romajiName"
-                                                    val nextFontSize = when {
-                                                        nextRomajiText.length > 28 -> 9.5.sp
-                                                        nextRomajiText.length > 22 -> 10.5.sp
-                                                        else -> 11.5.sp
-                                                    }
-                                                    Text(
-                                                        text = nextRomajiText,
-                                                        color = Color.White,
-                                                        fontSize = nextFontSize,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        style = TextStyle(
-                                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                                            lineHeight = (nextFontSize.value * 1.35f).sp
-                                                        )
-                                                    )
-                                                } else {
-                                                    val romajiFontSize = when {
-                                                        romajiName.length > 22 -> 9.5.sp
-                                                        romajiName.length > 16 -> 10.5.sp
-                                                        else -> 11.5.sp
-                                                    }
-                                                    Text(
-                                                        text = romajiName,
-                                                        color = Color(0xFFE2E8F0),
-                                                        fontSize = romajiFontSize,
-                                                        fontWeight = FontWeight.Medium,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        style = TextStyle(
-                                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                                            lineHeight = (romajiFontSize.value * 1.35f).sp
-                                                        )
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        // ── 画面B: 系統・経由・行先モニター画面 (西東京バス LECIP LCD 完全再現) ──
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color(0xFF181B20))
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            // 1行目: [系 統 ▶] 福30
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                NishiTokyoBusArrowBadge(label = "系 統")
-                                Spacer(modifier = Modifier.width(14.dp))
-                                Text(
-                                    text = routeNumber,
-                                    color = Color.White,
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.Black,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            // 区切り線
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(1.dp)
-                                    .background(Color(0xFF333B47))
-                            )
-
-                            // 2行目: [経 由 ▶] 羽村駅西
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                NishiTokyoBusArrowBadge(label = "経 由")
-                                Spacer(modifier = Modifier.width(14.dp))
-                                Text(
-                                    text = viaName,
-                                    color = Color.White,
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            // 区切り線
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(1.dp)
-                                    .background(Color(0xFF333B47))
-                            )
-
-                            // 3行目: [行 先 ▶] 福生駅
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                NishiTokyoBusArrowBadge(label = "行 先")
-                                Spacer(modifier = Modifier.width(14.dp))
-                                Text(
-                                    text = destinationName,
-                                    color = Color.White,
-                                    fontSize = 24.sp,
-                                    fontWeight = FontWeight.Black,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            // 区切り線
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(1.dp)
-                                    .background(Color(0xFF333B47))
-                            )
-
-                            // 4行目: ご乗車ありがとうございます ＆ 終点到着予定
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = if (isNearAlight) "まもなくお降りの停留所です。" else "ご乗車ありがとうございます。",
-                                    color = Color.White,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                if (guidance != null) {
-                                    Text(
-                                        text = "終点 ${hm(guidance.arrival)} 着 (あと${formatDurationHoursMinutes(guidance.remainingMinutes)})",
-                                        color = Color(0xFF4ADE80),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 最下部: バス車内電光テロップ風バー (アンバーLED文字 ＆ 実車写真特大車両番号 1685)
-            val marqueeText = if (isNearAlight) {
-                "🛑 つぎ・とまります　まもなく ${nextStopName} です。お降りの方はブザーでお知らせください。"
-            } else {
-                "次は ${nextStopName} (約${minToNextStop}分) です。終点 ${destinationName} には ${hm(guidance?.arrival ?: now.plusMinutes(15))} 到着予定です。"
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF000000))
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = marqueeText,
-                    color = Color(0xFFF59E0B),
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                // 縦の区切り線
-                Box(
-                    modifier = Modifier
-                        .width(1.5.dp)
-                        .height(18.dp)
-                        .background(Color(0xFF94A3B8))
-                )
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                // 実車写真の特大車両番号 1685
-                Text(
-                    text = "1685",
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
-                    letterSpacing = 1.5.sp
-                )
-            }
-        }
-    }
+    BusLcdMonitorCard(
+        guidance = guidance,
+        itinerary = itinerary,
+        location = location,
+        modifier = modifier,
+        testPhaseOverride = testPhaseOverride,
+        testStopIndexOverride = testStopIndexOverride
+    )
 }
 
 // 電車の車内LCD案内表示（トレインビジョン / LCD Studio準拠）トップカード
@@ -1670,12 +1012,14 @@ private fun TrainLcdTopCard(
     guidance: Guidance?,
     itinerary: Itinerary?,
     location: Location? = null,
+    introAnimationEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     TrainLcdMonitorCard(
         guidance = guidance,
         itinerary = itinerary,
         location = location,
+        introAnimationEnabled = introAnimationEnabled,
         modifier = modifier
     )
 }
@@ -1695,30 +1039,43 @@ private fun TrainCabSpeedometer(
         !leg.isWalk && leg.lineName != "自転車" &&
         (leg.arrTime == null || now.isBefore(leg.arrTime.plusMinutes(2)))
     } ?: legs.firstOrNull { !it.isWalk && it.lineName != "自転車" }
-    val isBus = trainLeg != null && (
-        trainLeg.lineName.contains("バス") ||
-        trainLeg.operatorLabel.contains("バス") ||
-        trainLeg.operatorLabel.contains("西東京") ||
-        trainLeg.trainType.contains("バス")
-    )
+    val isBus = isBusTransitLeg(trainLeg)
     val trainType = trainLeg?.trainType?.ifBlank { if (isBus) "路線バス" else "快速" } ?: (if (isBus) "路線バス" else "快速")
 
+    val targetCleanSpeed = if (speedKmh < 0.8f) 0f else speedKmh.coerceAtLeast(0f)
+
+    // 前回の目標速度との差分から加減速トレンド（力行・定速・惰行・制動ブレーキ）を判定
+    var prevTargetSpeed by remember { mutableFloatStateOf(targetCleanSpeed) }
+    var speedDeltaKmh by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(targetCleanSpeed) {
+        val diff = targetCleanSpeed - prevTargetSpeed
+        if (kotlin.math.abs(diff) >= 0.3f || targetCleanSpeed == 0f) {
+            speedDeltaKmh = diff
+            prevTargetSpeed = targetCleanSpeed
+        }
+    }
+
+    // GPSの更新間隔(約1秒)を切れ目なく繋ぎ、実車のTIMS/MON運転台モニターのように1km/h刻みで滑らかに追従させる
     val animatedSpeed by animateFloatAsState(
-        targetValue = speedKmh,
-        animationSpec = tween(durationMillis = 350, easing = FastOutSlowInEasing),
+        targetValue = targetCleanSpeed,
+        animationSpec = tween(durationMillis = 950, easing = LinearOutSlowInEasing),
         label = "trainSpeedAnimation"
     )
 
-    // ノッチ・運転ステータス判定 (疑似力行・定速・惰行・ブレーキ)
+    // ノッチ・運転ステータス判定 (加減速トレンド連動のリアルな力行・定速・惰行・制動表示)
     val notchText: String
     val notchColor: Color
     if (isBus) {
         when {
-            animatedSpeed < 3f -> {
+            animatedSpeed < 2.0f -> {
                 notchText = "停車中"
                 notchColor = Color(0xFF94A3B8)
             }
-            animatedSpeed in 3f..45f -> {
+            speedDeltaKmh <= -2.5f -> {
+                notchText = "減速・制動"
+                notchColor = Color(0xFFFFB74D)
+            }
+            animatedSpeed in 2.0f..45f -> {
                 notchText = "一般走行"
                 notchColor = Color(0xFF00E676)
             }
@@ -1729,34 +1086,46 @@ private fun TrainCabSpeedometer(
         }
     } else {
         when {
-            animatedSpeed < 3f -> {
+            animatedSpeed < 1.5f -> {
                 notchText = "停車"
                 notchColor = Color(0xFF94A3B8)
             }
-            animatedSpeed in 3f..35f -> {
-                notchText = "力行 P2"
+            speedDeltaKmh <= -4.5f -> {
+                notchText = "制動 B4"
+                notchColor = Color(0xFFFF5252)
+            }
+            speedDeltaKmh <= -1.5f -> {
+                notchText = "制動 B2"
+                notchColor = Color(0xFFFFB74D)
+            }
+            speedDeltaKmh >= 3.0f -> {
+                notchText = if (animatedSpeed < 35f) "力行 P2" else "力行 P4"
                 notchColor = Color(0xFF00E676)
             }
-            animatedSpeed in 35f..75f -> {
-                notchText = "力行 P4"
+            speedDeltaKmh >= 0.8f -> {
+                notchText = if (animatedSpeed < 45f) "力行 P2" else "力行 P3"
                 notchColor = Color(0xFF00E676)
             }
-            animatedSpeed in 75f..100f -> {
+            animatedSpeed >= 95f -> {
+                notchText = "高速巡航"
+                notchColor = Color(0xFFFF9100)
+            }
+            animatedSpeed >= 65f -> {
                 notchText = "定速"
                 notchColor = Color(0xFF00E5FF)
             }
             else -> {
-                notchText = "高速巡航"
-                notchColor = Color(0xFFFF9100)
+                notchText = "惰行"
+                notchColor = Color(0xFF38BDF8)
             }
         }
     }
 
     Card(
-        modifier = modifier.size(width = 126.dp, height = 118.dp),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xF50F141C)),
-        border = BorderStroke(1.2.dp, Color(0xFF334155))
+        modifier = modifier.size(width = 120.dp, height = 108.dp),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xF218202E)),
+        border = BorderStroke(0.8.dp, Color(0xFF384350))
     ) {
         Column(
             modifier = Modifier
@@ -1775,22 +1144,23 @@ private fun TrainCabSpeedometer(
                     Box(
                         modifier = Modifier
                             .size(6.dp)
-                            .background(if (hasGps) Color(0xFF00E676) else Color.Gray, CircleShape)
+                            .background(if (hasGps) Color(0xFF34D399) else Color.Gray, CircleShape)
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text(text = if (isBus) "GPS速度" else "ATC 100", color = Color(0xFF38BDF8), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text(text = if (isBus) "GPS速度" else "ATC 100", color = Color(0xFF94A3B8), fontSize = 9.sp, fontWeight = FontWeight.Medium)
                 }
 
+                val badgeAccent = if (isBus) Color(0xFF0EA5E9) else Color(0xFFF15A22)
                 Surface(
-                    color = Color(0xFFF15A22).copy(alpha = 0.2f),
+                    color = badgeAccent.copy(alpha = 0.16f),
                     shape = RoundedCornerShape(3.dp),
-                    border = BorderStroke(0.8.dp, Color(0xFFF15A22))
+                    border = BorderStroke(0.6.dp, badgeAccent.copy(alpha = 0.65f))
                 ) {
                     Text(
                         text = trainType,
-                        color = Color(0xFFFFAB91),
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
+                        color = if (isBus) Color(0xFFBAE6FD) else Color(0xFFFFCCBC),
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.dp)
                     )
                 }
@@ -1802,37 +1172,35 @@ private fun TrainCabSpeedometer(
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
                         text = "$displaySpeed",
-                        color = Color.White,
-                        fontSize = 32.sp,
-                        fontWeight = FontWeight.Black,
-                        lineHeight = 32.sp
+                        color = Color(0xFFF1F5F9),
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 28.sp
                     )
                     Spacer(Modifier.width(2.dp))
                     Text(
                         text = "km/h",
-                        color = Color(0xFF00E5FF),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier.padding(bottom = 3.dp)
+                        color = Color(0xFF94A3B8),
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(bottom = 2.dp)
                     )
                 }
 
-                // スピードバーインジケーター (0〜120km/h)
-                val fraction = (animatedSpeed / 120f).coerceIn(0f, 1f)
+                // スピードバーインジケーター (バスは0〜60km/h、電車は0〜120km/h)
+                val fraction = (animatedSpeed / if (isBus) 60f else 120f).coerceIn(0f, 1f)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(0.9f)
-                        .height(4.dp)
-                        .background(Color(0xFF1E293B), RoundedCornerShape(2.dp))
+                        .height(3.5.dp)
+                        .background(Color(0xFF242C38), RoundedCornerShape(2.dp))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(fraction)
-                            .height(4.dp)
+                            .height(3.5.dp)
                             .background(
-                                Brush.horizontalGradient(
-                                    listOf(Color(0xFF00E5FF), Color(0xFF00E676), Color(0xFFFF9100))
-                                ),
+                                Color(0xFF38BDF8),
                                 RoundedCornerShape(2.dp)
                             )
                     )
@@ -1841,8 +1209,8 @@ private fun TrainCabSpeedometer(
 
             // 下部: ノッチ / マスコンステータス
             Surface(
-                color = Color(0xFF1E293B),
-                shape = RoundedCornerShape(6.dp),
+                color = Color(0xFF222B38),
+                shape = RoundedCornerShape(5.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -1862,22 +1230,55 @@ private fun TrainCabSpeedometer(
     }
 }
 
-// 電車の運行情報・スタフ風ダッシュボードバー
+// 電車の運行情報・スタフ風ダッシュボードバー (Googleマップ風の上スワイプ展開対応)
 @Composable
 private fun TrainBottomDashboard(
     guidance: Guidance?,
     itinerary: Itinerary?,
+    location: Location?,
+    remainingPath: List<Pair<Double, Double>>?,
+    isExpanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
     onStop: () -> Unit,
+    onOpenRecovery: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val legs = itinerary?.legs ?: emptyList()
     val finalDest = legs.lastOrNull { !it.isWalk }?.toName ?: legs.lastOrNull()?.toName ?: "目的地"
+    var dragAccumulated by remember { mutableFloatStateOf(0f) }
+
+    val remainingMeters = remember(location?.latitude, location?.longitude, remainingPath, itinerary, guidance) {
+        calcRealtimeRemainingMeters(location, remainingPath, itinerary, guidance)
+    }
+
+    BackHandler(enabled = isExpanded) {
+        onExpandedChange(false)
+    }
 
     Surface(
         color = Color(0xF50F141C),
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         border = BorderStroke(1.dp, Color(0xFF334155)),
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier
+            .fillMaxWidth()
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = { dragAccumulated = 0f },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        dragAccumulated += dragAmount
+                    },
+                    onDragEnd = {
+                        // 上スワイプで展開、下スワイプで閉じる
+                        if (dragAccumulated < -35f) {
+                            onExpandedChange(true)
+                        } else if (dragAccumulated > 35f) {
+                            onExpandedChange(false)
+                        }
+                        dragAccumulated = 0f
+                    }
+                )
+            }
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // 最上部: 鉄道信号風アクセントバー
@@ -1896,121 +1297,788 @@ private fun TrainBottomDashboard(
                     )
             )
 
+            // Googleマップ風スワイプハンドル
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onExpandedChange(!isExpanded) }
+                    .padding(top = 6.dp, bottom = 2.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.28f))
+                )
+            }
+
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onExpandedChange(!isExpanded) }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // 左: ナビ終了ボタン
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
-                        .background(Color(0x2AEF4444), CircleShape)
-                        .border(1.2.dp, Color(0x66EF4444), CircleShape)
+                        .size(42.dp)
+                        .background(Color(0xFF242C38), CircleShape)
+                        .border(0.8.dp, Color(0xFF475569), CircleShape)
                         .clickable(onClick = onStop),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("✕", color = Color(0xFFFF6B6B), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("✕", color = Color(0xFFE2E8F0), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 }
 
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(10.dp))
 
-                // 中央: ダイヤ運行ステータス & 到着予定
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                // 中央: ダイヤ運行ステータス & 到着予定 & 残り距離(km)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     if (guidance != null) {
-                        Row(verticalAlignment = Alignment.Bottom) {
+                        Row(
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            val timeColor = Color(0xFF34D399) // 落ち着いたエメラルドミント
                             if (guidance.remainingMinutes >= 60) {
                                 val h = guidance.remainingMinutes / 60
                                 val m = guidance.remainingMinutes % 60
                                 Text(
                                     text = "$h",
-                                    color = Color(0xFF00E676),
-                                    fontSize = 32.sp,
-                                    fontWeight = FontWeight.Black,
-                                    lineHeight = 32.sp
+                                    color = timeColor,
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    lineHeight = 26.sp
                                 )
                                 Text(
                                     text = " 時間",
-                                    color = Color(0xFF00E676),
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(bottom = 3.dp, end = 2.dp)
+                                    color = timeColor,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(bottom = 2.dp, end = 2.dp)
                                 )
                                 if (m > 0) {
                                     Text(
                                         text = "$m",
-                                        color = Color(0xFF00E676),
-                                        fontSize = 32.sp,
-                                        fontWeight = FontWeight.Black,
-                                        lineHeight = 32.sp
+                                        color = timeColor,
+                                        fontSize = 24.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        lineHeight = 26.sp
                                     )
                                     Text(
                                         text = " 分",
-                                        color = Color(0xFF00E676),
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(bottom = 3.dp)
+                                        color = timeColor,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(bottom = 2.dp)
                                     )
                                 }
                             } else {
                                 Text(
                                     text = "${guidance.remainingMinutes}",
-                                    color = Color(0xFF00E676),
-                                    fontSize = 32.sp,
-                                    fontWeight = FontWeight.Black,
-                                    lineHeight = 32.sp
+                                    color = timeColor,
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    lineHeight = 26.sp
                                 )
                                 Text(
                                     text = " 分",
-                                    color = Color(0xFF00E676),
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(bottom = 3.dp)
+                                    color = timeColor,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(bottom = 2.dp)
                                 )
                             }
                             Text(
                                 text = " · 終着 ${finalDest}",
-                                color = Color.White,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(bottom = 3.dp, start = 4.dp)
+                                color = Color(0xFFF1F5F9),
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(bottom = 2.dp, start = 4.dp)
                             )
                         }
                         Spacer(Modifier.height(2.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Text(
                                 text = "終着 ${hm(guidance.arrival)} 着予定",
                                 color = Color(0xFF94A3B8),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "🟢 定刻運行中",
-                                color = Color(0xFF81C784),
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Normal
+                            )
+                            if (remainingMeters > 0) {
+                                Text(
+                                    text = "· 残り ${distLabel(remainingMeters)}",
+                                    color = Color(0xFF7DD3FC),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            val isRoadOnlyDashboard = itinerary?.legs?.all { it.isWalk } == true
+                            val anyDelayedLeg = itinerary?.legs?.firstOrNull { !it.isWalk && it.delayMinutes >= 1 }
+                            val statusText = when {
+                                isRoadOnlyDashboard -> if (itinerary?.routeKey?.startsWith("bike_direct") == true || itinerary?.legs?.any { it.lineName == "自転車" } == true) "自転車案内中" else "徒歩案内中"
+                                anyDelayedLeg != null -> "約${anyDelayedLeg.delayMinutes}分遅れ"
+                                else -> "定刻運行中"
+                            }
+                            val statusColor = when {
+                                anyDelayedLeg != null -> Color(0xFFFBBF24)
+                                isRoadOnlyDashboard -> Color(0xFF93C5FD)
+                                else -> Color(0xFF86EFAC)
+                            }
+                            Text(
+                                text = statusText,
+                                color = statusColor,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
                             )
                         }
                     } else {
-                        Text("運行情報取得中…", color = Color.White, fontSize = 15.sp)
+                        Text("運行情報を確認中…", color = Color(0xFFE2E8F0), fontSize = 14.sp)
                     }
                 }
 
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
 
-                // 右: 電車ピクトグラムバッジ
-                Surface(
-                    color = Color(0xFF1E293B),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, Color(0xFF334155))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                    if (onOpenRecovery != null) {
+                        val hasAnyDelay = itinerary?.legs?.any { !it.isWalk && it.delayMinutes >= 1 } == true
+                        Surface(
+                            color = if (hasAnyDelay) Color(0xFF451A03) else Color(0xFF1E293B),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                0.9.dp,
+                                if (hasAnyDelay) Color(0xFFF59E0B) else Color(0xFF38BDF8).copy(alpha = 0.65f)
+                            ),
+                            modifier = Modifier.clickable(onClick = onOpenRecovery)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "再検索",
+                                    color = if (hasAnyDelay) Color(0xFFFDE68A) else Color(0xFF7DD3FC),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        color = if (isExpanded) Color(0xFF2A3649) else Color(0xFF242C38),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(
+                            0.8.dp,
+                            if (isExpanded) Color(0xFF64748B) else Color(0xFF384350)
+                        ),
+                        modifier = Modifier.clickable { onExpandedChange(!isExpanded) }
                     ) {
-                        Text("🚃", fontSize = 16.sp)
-                        Text("ダイヤ", color = Color(0xFF80D8FF), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        Box(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (isExpanded) "閉じる" else "詳細",
+                                color = Color(0xFFE2E8F0),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
+            }
+
+            // 上スワイプ展開時の経路＆距離詳細シート
+            AnimatedVisibility(
+                visible = isExpanded && itinerary != null,
+                enter = expandVertically(animationSpec = tween(280, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
+                exit = shrinkVertically(animationSpec = tween(240, easing = FastOutSlowInEasing)) + fadeOut(tween(150))
+            ) {
+                if (itinerary != null) {
+                    NavExpandedRouteSheetContent(
+                        itinerary = itinerary,
+                        guidance = guidance,
+                        location = location,
+                        remainingMeters = remainingMeters,
+                        onCloseSheet = { onExpandedChange(false) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+// 上スワイプ展開時に表示されるGoogleマップ風の経路・残り時間・残り距離(km)詳細シート
+@Composable
+private fun NavExpandedRouteSheetContent(
+    itinerary: Itinerary,
+    guidance: Guidance?,
+    location: Location?,
+    remainingMeters: Int,
+    onCloseSheet: () -> Unit
+) {
+    val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.52f).dp
+    val now = LocalDateTime.now()
+    val remMinutes = guidance?.remainingMinutes
+        ?: Duration.between(now, itinerary.arrival).toMinutes().coerceAtLeast(0)
+    val arrivalTime = guidance?.arrival ?: itinerary.arrival
+    val arrivalStr = hm(arrivalTime)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = maxSheetHeight)
+            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp)
+    ) {
+        HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+        Spacer(Modifier.height(10.dp))
+
+        // 1. 3大指標サマリーカード（残り時間 / 残り距離(km) / 到着時刻・運賃）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val isRoadOnlySheet = itinerary.legs.all { it.isWalk }
+            val sheetDelayLeg = itinerary.legs.firstOrNull { !it.isWalk && it.delayMinutes >= 1 }
+            val sheetStatusSub = when {
+                isRoadOnlySheet -> if (itinerary.routeKey.startsWith("bike_direct") || itinerary.legs.any { it.lineName == "自転車" }) "自転車ルート" else "徒歩ルート"
+                sheetDelayLeg != null -> "約${sheetDelayLeg.delayMinutes}分遅れ"
+                else -> "定刻運行中"
+            }
+            SummaryMetricCard(
+                label = "残り時間",
+                value = formatDurationHoursMinutes(remMinutes),
+                subValue = sheetStatusSub,
+                accentColor = if (sheetDelayLeg != null) Color(0xFFFBBF24) else Color(0xFF00E676),
+                modifier = Modifier.weight(1f)
+            )
+            SummaryMetricCard(
+                label = "残り距離",
+                value = distLabel(remainingMeters),
+                subValue = if (guidance?.distanceMeters != null && guidance.distanceMeters > 0) {
+                    "次まで ${distLabel(guidance.distanceMeters)}"
+                } else {
+                    "ルート沿い距離"
+                },
+                accentColor = Color(0xFF38BDF8),
+                modifier = Modifier.weight(1f)
+            )
+            val fareOrTransfer = when {
+                itinerary.fare != null && itinerary.fare > 0 -> "IC ${itinerary.fare}円"
+                itinerary.knownFare > 0 -> "IC ${itinerary.knownFare}円"
+                else -> "乗換 ${itinerary.transfers}回"
+            }
+            SummaryMetricCard(
+                label = "到着予定",
+                value = "$arrivalStr 着",
+                subValue = fareOrTransfer,
+                accentColor = Color(0xFFFBBF24),
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        val isRoadOnly = itinerary.legs.all { it.isWalk }
+        val liveRoad = remember(itinerary, location?.latitude, location?.longitude, remainingMeters) {
+            if (isRoadOnly) {
+                val m = if (guidance?.kind == GuidanceKind.BICYCLE || itinerary.routeKey.startsWith("bike_direct") || itinerary.legs.any { it.lineName == "自転車" }) {
+                    TravelMode.BICYCLE
+                } else TravelMode.WALK
+                RoadTurnByTurnEngine.resolveLiveState(itinerary, location, NavigationState.remainingPath, m)
+            } else null
+        }
+
+        // 2. 現在の走行道路・次の右左折バナー
+        if (liveRoad != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF1A2332))
+                    .border(0.8.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ManeuverIcon(liveRoad.primaryManeuver, modifier = Modifier.size(34.dp))
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${liveRoad.primaryHeadline} を${liveRoad.primaryTurnVerb}",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(top = 2.dp)
+                    ) {
+                        if (!liveRoad.targetRouteNumber.isNullOrBlank()) {
+                            RoadRouteNumberShield(
+                                routeNumber = liveRoad.targetRouteNumber,
+                                isNational = liveRoad.targetIsNational
+                            )
+                        }
+                        Text(
+                            text = "${liveRoad.targetRoadName} · 現在: ${liveRoad.currentRoadLabel}",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF0284C7).copy(alpha = 0.25f))
+                        .border(0.8.dp, Color(0xFF38BDF8).copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "あと ${distLabel(liveRoad.distanceToNextTurnMeters)}",
+                        color = Color(0xFF38BDF8),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        } else if (guidance != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF1A2332))
+                    .border(0.8.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = guidance.title,
+                        color = Color.White,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (guidance.subtitle.isNotBlank()) {
+                        Text(
+                            text = guidance.subtitle,
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.5.sp
+                        )
+                    }
+                }
+                if (guidance.distanceMeters != null && guidance.distanceMeters > 0) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF0284C7).copy(alpha = 0.25f))
+                            .border(0.8.dp, Color(0xFF38BDF8).copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "あと ${distLabel(guidance.distanceMeters)}",
+                            color = Color(0xFF38BDF8),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+
+        // 3. 見出し
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (liveRoad != null) "経路と通過する道路・交差点の案内" else "経路と通過予定の駅・停留所",
+                color = Color(0xFFE2E8F0),
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "▼ 下スワイプで閉じる",
+                color = Color(0xFF64748B),
+                fontSize = 11.sp,
+                modifier = Modifier.clickable(onClick = onCloseSheet)
+            )
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        // 4. 自転車・徒歩時はGoogleマップ風の全交差点・道路ステップ一覧、電車・バス時は乗車レグ一覧を表示
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (liveRoad != null && liveRoad.steps.isNotEmpty()) {
+                items(liveRoad.steps.size) { idx ->
+                    val step = liveRoad.steps[idx]
+                    val isPassed = idx < liveRoad.activeStepIndex
+                    val isCurrent = idx == liveRoad.activeStepIndex
+                    val isNextTurn = idx == liveRoad.activeStepIndex + 1
+
+                    RoadStepTimelineCard(
+                        step = step,
+                        isPassed = isPassed,
+                        isCurrent = isCurrent,
+                        isNextTurn = isNextTurn
+                    )
+                }
+            } else {
+                items(itinerary.legs.size) { idx ->
+                    val leg = itinerary.legs[idx]
+                    val isPassed = leg.arrTime != null && now.isAfter(leg.arrTime.plusMinutes(1))
+                    val isCurrent = !isPassed && (leg.depTime == null || now.isAfter(leg.depTime.minusMinutes(2)))
+
+                    NavLegTimelineCard(
+                        leg = leg,
+                        isPassed = isPassed,
+                        isCurrent = isCurrent,
+                        location = location
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoadStepTimelineCard(
+    step: RoadNavStep,
+    isPassed: Boolean,
+    isCurrent: Boolean,
+    isNextTurn: Boolean
+) {
+    val borderColor = when {
+        isNextTurn -> Color(0xFF38BDF8)
+        isCurrent -> Color(0xFF00E676)
+        else -> Color.White.copy(alpha = 0.08f)
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (isPassed) 0.45f else 1f)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (isCurrent || isNextTurn) Color(0xFF1E293B) else Color(0xFF151C28))
+            .border(if (isCurrent || isNextTurn) 1.2.dp else 0.7.dp, borderColor, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .background(Color(0xFF0F172A), RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            ManeuverIcon(step.maneuver, modifier = Modifier.size(26.dp))
+        }
+
+        Spacer(Modifier.width(10.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = step.instructionTitle,
+                    color = Color.White,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (isCurrent) {
+                    Text(
+                        text = "● 走行中",
+                        color = Color(0xFF00E676),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                } else if (isNextTurn) {
+                    Text(
+                        text = "次",
+                        color = Color(0xFF38BDF8),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(3.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (!step.routeNumber.isNullOrBlank()) {
+                    RoadRouteNumberShield(
+                        routeNumber = step.routeNumber,
+                        isNational = step.isNationalHighway
+                    )
+                }
+                Text(
+                    text = step.roadDestinationLabel,
+                    color = Color(0xFFCBD5E1),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (step.segmentDistanceMeters > 0) {
+            Spacer(Modifier.width(8.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = distLabel(step.segmentDistanceMeters),
+                    color = Color(0xFF38BDF8),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "約${step.segmentDurationMinutes}分",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 10.5.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryMetricCard(
+    label: String,
+    value: String,
+    subValue: String,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF18202F))
+            .border(0.8.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = label,
+            color = Color(0xFF94A3B8),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.height(1.dp))
+        Text(
+            text = value,
+            color = accentColor,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Black,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = subValue,
+            color = Color(0xFFCBD5E1),
+            fontSize = 9.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun NavLegTimelineCard(
+    leg: RouteLeg,
+    isPassed: Boolean,
+    isCurrent: Boolean,
+    location: Location?
+) {
+    val lineColor = if (leg.isWalk) Color(0xFF38BDF8) else Color(if (leg.lineColor != 0L) leg.lineColor else 0xFF00E676L)
+    val cardAlpha = if (isPassed) 0.48f else 1f
+    val legDistMeters = remember(leg.walkMeters, leg.path) {
+        if (leg.walkMeters > 0) {
+            leg.walkMeters
+        } else if (leg.path.size >= 2) {
+            var d = 0
+            for (i in 0 until leg.path.size - 1) {
+                d += calcDistanceMeters(
+                    leg.path[i].first, leg.path[i].second,
+                    leg.path[i + 1].first, leg.path[i + 1].second
+                )
+            }
+            d
+        } else 0
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(cardAlpha)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (isCurrent) Color(0xFF1E293B) else Color(0xFF151C28))
+            .border(
+                width = if (isCurrent) 1.2.dp else 0.7.dp,
+                color = if (isCurrent) lineColor.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.07f),
+                shape = RoundedCornerShape(12.dp)
+            )
+            .padding(10.dp)
+    ) {
+        if (leg.isWalk) {
+            val modeName = if (leg.lineName == "自転車") "🚲 自転車" else "🚶 徒歩"
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "$modeName: ${leg.fromName} ➔ ${leg.toName}",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "約${leg.walkMinutes}分 (${distLabel(legDistMeters)})",
+                    color = Color(0xFF38BDF8),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        } else {
+            val depStr = leg.depTime?.let { hm(it) } ?: ""
+            val arrStr = leg.arrTime?.let { hm(it) } ?: ""
+
+            // 1行目: 路線名バッジ・種別行先・区間距離・乗車中ステータス
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(lineColor)
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = leg.lineName,
+                        color = if (lineColor.luminance() > 0.6f) Color.Black else Color.White,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "${leg.trainType} ${YamanoteHeadsignResolver.formatHeadsignForDisplay(leg.headsign)}".trim(),
+                    color = Color(0xFFE2E8F0),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (legDistMeters > 0) {
+                    Text(
+                        text = distLabel(legDistMeters),
+                        color = Color(0xFF38BDF8),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (isCurrent) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "● 乗車中",
+                        color = Color(0xFF00E676),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(5.dp))
+
+            // 2行目: 発着駅と時刻
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "$depStr ${leg.fromName} 発" + (if (leg.platform.isNotBlank()) " (${leg.platform})" else ""),
+                    color = Color.White,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "$arrStr ${leg.toName} 着" + (if (leg.arrivalPlatform.isNotBlank()) " (${leg.arrivalPlatform})" else ""),
+                    color = Color(0xFF00E676),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            // 3行目: 途中停車駅・停留所のプレビュー（現在地以降の残り停留所を表示）
+            if (leg.intermediateStops.size > 2) {
+                Spacer(Modifier.height(5.dp))
+                val currentStopIdx = remember(location?.latitude, location?.longitude, leg.stopCoords) {
+                    if (location != null && leg.stopCoords.size == leg.intermediateStops.size) {
+                        leg.stopCoords.indices.minByOrNull { i ->
+                            calcDistanceMeters(
+                                location.latitude, location.longitude,
+                                leg.stopCoords[i].first, leg.stopCoords[i].second
+                            )
+                        } ?: 0
+                    } else 0
+                }
+
+                val upcomingStops = if (isCurrent && currentStopIdx > 0) {
+                    leg.intermediateStops.drop(currentStopIdx)
+                } else {
+                    leg.intermediateStops
+                }
+                val remCount = (upcomingStops.size - 1).coerceAtLeast(1)
+
+                Text(
+                    text = "残り${remCount}区間: " + upcomingStops.joinToString(" ➔ "),
+                    color = Color(0xFF94A3B8),
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -2025,8 +2093,11 @@ fun NavigationOverlay(
     followLost: Boolean,
     onRecenter: () -> Unit,
     onStop: () -> Unit,
+    onOpenRecovery: (() -> Unit)? = null,
     nearbyCrossing: LevelCrossingItem? = null,
     lcdTestMode: Boolean = false,
+    lcdIntroAnimationEnabled: Boolean = true,
+    onViewportMetricsChanged: (topInsetPx: Int, bottomInsetPx: Int, effectiveLoc: Location?, isTrainLcd: Boolean) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val itin = NavigationState.itinerary
@@ -2046,7 +2117,7 @@ fun NavigationOverlay(
         val nextCoord = coords.getOrElse(idx) { prevCoord }
         val ratio = when (LcdTestController.phaseOverride) {
             TrainLcdPhase.BEFORE_DEPARTURE -> 0.0
-            TrainLcdPhase.STOPPING_AT -> 1.0
+            TrainLcdPhase.STOPPING_AT, TrainLcdPhase.STATION_TRANSFER -> 1.0
             TrainLcdPhase.ARRIVING_AT -> 0.85
             else -> 0.45
         }
@@ -2054,7 +2125,7 @@ fun NavigationOverlay(
             latitude = prevCoord.first + (nextCoord.first - prevCoord.first) * ratio
             longitude = prevCoord.second + (nextCoord.second - prevCoord.second) * ratio
             speed = when (LcdTestController.phaseOverride) {
-                TrainLcdPhase.BEFORE_DEPARTURE, TrainLcdPhase.STOPPING_AT -> 0f
+                TrainLcdPhase.BEFORE_DEPARTURE, TrainLcdPhase.STOPPING_AT, TrainLcdPhase.STATION_TRANSFER -> 0f
                 TrainLcdPhase.ARRIVING_AT -> 10.5f
                 else -> 21.0f
             }
@@ -2063,24 +2134,83 @@ fun NavigationOverlay(
         location
     }
 
-    val speedKmh = if (effectiveLocation != null && effectiveLocation.hasSpeed()) {
-        (effectiveLocation.speed * 3.6f).coerceAtLeast(0f)
-    } else {
-        0f
+    // GPSのドップラー速度(hasSpeed)に加え、一部端末やトンネル前後でspeedが欠落した場合も2点間移動距離/経過時間から実速度を算出し、
+    // さらにカルマン風の指数移動平均(EMA)フィルタを通して電車・車ともに滑らかで途切れない速度推移を生成する
+    var prevFixLat by remember { androidx.compose.runtime.mutableDoubleStateOf(Double.NaN) }
+    var prevFixLon by remember { androidx.compose.runtime.mutableDoubleStateOf(Double.NaN) }
+    var prevFixTimeMs by remember { mutableLongStateOf(0L) }
+    var filteredSpeedKmh by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(
+        effectiveLocation?.latitude,
+        effectiveLocation?.longitude,
+        effectiveLocation?.speed,
+        effectiveLocation?.time
+    ) {
+        val loc = effectiveLocation
+        if (loc == null) {
+            filteredSpeedKmh = 0f
+            return@LaunchedEffect
+        }
+        val fixTime = if (loc.time > 0L) loc.time else System.currentTimeMillis()
+        val rawDopplerKmh = if (loc.hasSpeed()) (loc.speed * 3.6f).coerceAtLeast(0f) else -1f
+
+        var derivedKmh = -1f
+        if (!prevFixLat.isNaN() && !prevFixLon.isNaN() && prevFixTimeMs > 0L) {
+            val dtSec = ((fixTime - prevFixTimeMs).coerceAtLeast(0L)) / 1000.0
+            if (dtSec in 0.4..12.0) {
+                val distM = calcDistanceMeters(
+                    prevFixLat,
+                    prevFixLon,
+                    loc.latitude,
+                    loc.longitude
+                )
+                derivedKmh = ((distM / dtSec) * 3.6).toFloat().coerceIn(0f, 160f)
+            }
+        }
+        prevFixLat = loc.latitude
+        prevFixLon = loc.longitude
+        prevFixTimeMs = fixTime
+
+        val chosenRawKmh = when {
+            rawDopplerKmh >= 0.5f -> rawDopplerKmh
+            derivedKmh >= 1.5f -> derivedKmh
+            rawDopplerKmh >= 0f -> rawDopplerKmh
+            else -> 0f
+        }
+
+        // 停車直前(1.2km/h未満)はピタッと0に落とし、走行中は前回の速度とブレンドしてGPS特有の瞬間的なスパイクやカクつきを吸収
+        filteredSpeedKmh = if (chosenRawKmh < 1.2f) {
+            0f
+        } else if (filteredSpeedKmh < 1.0f) {
+            chosenRawKmh
+        } else {
+            filteredSpeedKmh * 0.32f + chosenRawKmh * 0.68f
+        }
     }
+
+    val speedKmh = filteredSpeedKmh
     val hasGps = effectiveLocation != null
 
-    val isBus = activeTransitLeg != null && (
-        activeTransitLeg.lineName.contains("バス") ||
-        activeTransitLeg.operatorLabel.contains("バス") ||
-        activeTransitLeg.operatorLabel.contains("西東京") ||
-        activeTransitLeg.trainType.contains("バス")
-    )
+    val isBus = isBusTransitLeg(activeTransitLeg)
 
     // 電車・バス乗車中または駅で待機中かどうか判定（テストモードON時は現地に行かなくても強制的にLCDを表示）
     val isTrainLcdMode = guidance?.kind == GuidanceKind.RIDE ||
         guidance?.kind == GuidanceKind.WAIT ||
         (lcdTestMode && activeTransitLeg != null)
+
+    var topOverlayHeightPx by remember { mutableStateOf(0) }
+    var bottomDashboardHeightPx by remember { mutableStateOf(0) }
+
+    LaunchedEffect(
+        topOverlayHeightPx,
+        bottomDashboardHeightPx,
+        effectiveLocation?.latitude,
+        effectiveLocation?.longitude,
+        isTrainLcdMode
+    ) {
+        onViewportMetricsChanged(topOverlayHeightPx, bottomDashboardHeightPx, effectiveLocation, isTrainLcdMode)
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         // 上部: 案内カード (バス乗車時は西東京バス風モニター表示、電車時はトレインビジョン/発車標、徒歩・自転車はターンバイターン案内)
@@ -2088,8 +2218,19 @@ fun NavigationOverlay(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .onGloballyPositioned { coords ->
+                    topOverlayHeightPx = coords.size.height
+                }
+                .then(
+                    if (isTrainLcdMode) {
+                        Modifier
+                            .background(Color(0xF5080E1A))
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    } else {
+                        Modifier.padding(12.dp)
+                    }
+                ),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (isTrainLcdMode) {
                 if (isBus) {
@@ -2102,7 +2243,8 @@ fun NavigationOverlay(
                     TrainLcdTopCard(
                         guidance = guidance,
                         itinerary = NavigationState.itinerary,
-                        location = effectiveLocation
+                        location = effectiveLocation,
+                        introAnimationEnabled = lcdIntroAnimationEnabled
                     )
                 }
                 if (lcdTestMode && activeTransitLeg != null) {
@@ -2156,78 +2298,105 @@ fun NavigationOverlay(
             }
         }
 
-        // 下部エリア (速度計 + 再センタリング + ダッシュボード)
+        var isBottomSheetExpanded by remember { mutableStateOf(false) }
+
+        // 下部エリア (速度計 + 再センタリング + スワイプ展開対応ダッシュボード)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
         ) {
-            // フローティング計器行 (速度計 + 現在地に戻るボタン)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.SpaceBetween
+            // フローティング計器行 (下部シート展開中は自動で折りたたんで画面を広く使う)
+            AnimatedVisibility(
+                visible = !isBottomSheetExpanded,
+                enter = fadeIn(tween(200)),
+                exit = fadeOut(tween(150))
             ) {
-                // 左下: 電車乗車・待機中なら鉄道運転台計器、徒歩・自転車移動中はナビ風速度計
-                if (isTrainLcdMode) {
-                    TrainCabSpeedometer(
-                        speedKmh = speedKmh,
-                        hasGps = hasGps,
-                        guidance = guidance,
-                        itinerary = NavigationState.itinerary
-                    )
-                } else {
-                    CarSpeedometer(
-                        speedKmh = speedKmh,
-                        hasGps = hasGps
-                    )
-                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    // 左下: 電車乗車・待機中なら鉄道運転台計器、徒歩・自転車移動中はナビ風速度計
+                    if (isTrainLcdMode) {
+                        TrainCabSpeedometer(
+                            speedKmh = speedKmh,
+                            hasGps = hasGps,
+                            guidance = guidance,
+                            itinerary = NavigationState.itinerary
+                        )
+                    } else {
+                        CarSpeedometer(
+                            speedKmh = speedKmh,
+                            hasGps = hasGps
+                        )
+                    }
 
-                // 右下: 追従が外れた場合の「現在地に戻る」ボタン
-                if (followLost) {
-                    Surface(
-                        color = Color(0xF2080E1A),
-                        shape = RoundedCornerShape(24.dp),
-                        border = BorderStroke(1.2.dp, Color(0xFF00E5FF)),
-                        modifier = Modifier.clickable(onClick = onRecenter)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                    // 右下: 追従が外れた場合の「現在地に戻る」ボタン
+                    if (followLost) {
+                        Surface(
+                            color = Color(0xF218202E),
+                            shape = RoundedCornerShape(24.dp),
+                            border = BorderStroke(0.8.dp, Color(0xFF475569)),
+                            shadowElevation = 3.dp,
+                            modifier = Modifier.clickable(onClick = onRecenter)
                         ) {
-                            Text(
-                                text = "➤",
-                                color = Color(0xFF00E5FF),
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "現在地に戻る",
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "➤",
+                                    color = Color(0xFF38BDF8),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "現在地に戻る",
+                                    color = Color(0xFFF1F5F9),
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.5.sp
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // 最下部: 電車乗車・待機中なら鉄道ダッシュボード、徒歩・自転車移動中はナビゲーションダッシュボード
-            if (isTrainLcdMode) {
-                TrainBottomDashboard(
-                    guidance = guidance,
-                    itinerary = NavigationState.itinerary,
-                    onStop = onStop
-                )
-            } else {
-                BottomNavigationDashboard(
-                    guidance = guidance,
-                    mapBearing = mapBearing,
-                    onStop = onStop
-                )
+            // 最下部: 電車・バス乗車時は鉄道ダッシュボード、徒歩・自転車移動中はナビゲーションダッシュボード (どちらも上スワイプ展開対応)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        bottomDashboardHeightPx = coords.size.height
+                    }
+            ) {
+                if (isTrainLcdMode) {
+                    TrainBottomDashboard(
+                        guidance = guidance,
+                        itinerary = NavigationState.itinerary,
+                        location = effectiveLocation,
+                        remainingPath = NavigationState.remainingPath,
+                        isExpanded = isBottomSheetExpanded,
+                        onExpandedChange = { isBottomSheetExpanded = it },
+                        onStop = onStop,
+                        onOpenRecovery = onOpenRecovery
+                    )
+                } else {
+                    BottomNavigationDashboard(
+                        guidance = guidance,
+                        itinerary = NavigationState.itinerary,
+                        location = effectiveLocation,
+                        remainingPath = NavigationState.remainingPath,
+                        mapBearing = mapBearing,
+                        isExpanded = isBottomSheetExpanded,
+                        onExpandedChange = { isBottomSheetExpanded = it },
+                        onStop = onStop
+                    )
+                }
             }
         }
     }

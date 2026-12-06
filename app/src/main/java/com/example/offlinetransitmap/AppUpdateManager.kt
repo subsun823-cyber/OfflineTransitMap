@@ -136,8 +136,14 @@ object AppUpdateManager {
      */
     fun isVersionNewer(current: String, latest: String): Boolean {
         try {
-            val currParts = current.split(".").mapNotNull { it.toIntOrNull() }
-            val latestParts = latest.split(".").mapNotNull { it.toIntOrNull() }
+            fun parseParts(v: String): List<Int> =
+                v.trim().removePrefix("v").removePrefix("V")
+                    .split(".")
+                    .mapNotNull { seg -> seg.takeWhile { it.isDigit() }.toIntOrNull() }
+
+            val currParts = parseParts(current)
+            val latestParts = parseParts(latest)
+            if (currParts.isEmpty() || latestParts.isEmpty()) return current != latest
 
             val maxLen = maxOf(currParts.size, latestParts.size)
             for (i in 0 until maxLen) {
@@ -148,7 +154,6 @@ object AppUpdateManager {
             }
             return false
         } catch (e: Exception) {
-            // パースに失敗した場合は文字列不一致で判定
             return current != latest
         }
     }
@@ -165,8 +170,9 @@ object AppUpdateManager {
         val updatesDir = File(cacheDir, "updates")
         if (!updatesDir.exists()) updatesDir.mkdirs()
 
-        val destFile = File(updatesDir, info.apkFileName)
-        val tempFile = File(updatesDir, "${info.apkFileName}.tmp")
+        val safeApkName = File(info.apkFileName).name.ifBlank { "update.apk" }
+        val destFile = File(updatesDir, safeApkName)
+        val tempFile = File(updatesDir, "$safeApkName.tmp")
         if (tempFile.exists()) tempFile.delete()
 
         var connection: HttpURLConnection? = null
@@ -176,6 +182,7 @@ object AppUpdateManager {
         try {
             var downloadUrl = info.apkUrl
             var redirectCount = 0
+            var code = -1
 
             // GitHub Releases はリダイレクト（S3など）されるため手動追跡
             while (redirectCount < 5) {
@@ -187,22 +194,24 @@ object AppUpdateManager {
                     setRequestProperty("User-Agent", "OfflineTransitMap-AndroidApp")
                 }
 
-                val code = connection.responseCode
-                if (code == HttpURLConnection.HTTP_MOVED_PERM || code == HttpURLConnection.HTTP_MOVED_TEMP || code == 307 || code == 308) {
+                code = connection.responseCode
+                if (code == HttpURLConnection.HTTP_MOVED_PERM || code == HttpURLConnection.HTTP_MOVED_TEMP || code == 303 || code == 307 || code == 308) {
                     val location = connection.getHeaderField("Location")
                     connection.disconnect()
-                    if (location != null) {
-                        downloadUrl = location
-                        redirectCount++
-                        continue
+                    connection = null
+                    if (location == null) {
+                        return@withContext AppDownloadResult.Failure("リダイレクト先URLが取得できませんでした。")
                     }
+                    downloadUrl = URL(url, location).toString()
+                    redirectCount++
+                    continue
                 }
                 break
             }
 
             val finalConn = connection ?: return@withContext AppDownloadResult.Failure("接続の初期化に失敗しました。")
-            if (finalConn.responseCode !in 200..299) {
-                return@withContext AppDownloadResult.Failure("ダウンロードサーバーの応答コード: ${finalConn.responseCode}")
+            if (code !in 200..299) {
+                return@withContext AppDownloadResult.Failure("ダウンロードサーバーの応答コード: $code")
             }
 
             val totalBytes = finalConn.contentLengthLong.let { if (it > 0) it else info.apkSize }
@@ -220,7 +229,7 @@ object AppUpdateManager {
                 downloadedBytes += read
 
                 if (totalBytes > 0) {
-                    val percent = ((downloadedBytes * 100) / totalBytes).toInt().coerceIn(0, 100)
+                    val percent = ((downloadedBytes * 100) / totalBytes).toInt().coerceIn(0, 99)
                     if (percent != lastReportedPercent) {
                         lastReportedPercent = percent
                         onProgress(percent)
@@ -228,10 +237,23 @@ object AppUpdateManager {
                 }
             }
             outputStream.flush()
+            outputStream.fd.sync()
             outputStream.close()
             outputStream = null
             inputStream.close()
             inputStream = null
+
+            if (totalBytes > 0 && downloadedBytes < totalBytes) {
+                tempFile.delete()
+                return@withContext AppDownloadResult.Failure("APKのダウンロードが途中で中断されました ($downloadedBytes / $totalBytes bytes)")
+            }
+            // APK (ZIP) マジックバイト検証
+            val header = ByteArray(4)
+            val readHead = tempFile.inputStream().use { it.read(header) }
+            if (readHead < 4 || header[0] != 0x50.toByte() || header[1] != 0x4B.toByte()) {
+                tempFile.delete()
+                return@withContext AppDownloadResult.Failure("ダウンロードしたファイルが有効なAPKではありません。")
+            }
 
             if (destFile.exists()) destFile.delete()
             if (!tempFile.renameTo(destFile)) {
@@ -240,6 +262,9 @@ object AppUpdateManager {
 
             onProgress(100)
             AppDownloadResult.Success(destFile)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            if (tempFile.exists()) tempFile.delete()
+            throw e
         } catch (e: Exception) {
             if (tempFile.exists()) tempFile.delete()
             AppDownloadResult.Failure("ダウンロード中にエラーが発生しました: ${e.localizedMessage ?: e.message}")

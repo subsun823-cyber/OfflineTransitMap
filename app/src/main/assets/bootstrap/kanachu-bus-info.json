@@ -1,0 +1,16 @@
+{
+  "operator": "神奈川中央交通",
+  "routes": 98,
+  "stations": 2276,
+  "trips": 1000,
+  "stopTimesRows": 26854,
+  "receivedFares": 1000,
+  "supplementedFares": 105478,
+  "calendarStart": "2026-03-14",
+  "calendarEnd": "2027-12-31",
+  "size": 49963008,
+  "sha256": "b3e45571e0f9a9b47d3710da1fc267b9b239411ea9563cac629367c32f2df526",
+  "compressedSize": 3787925,
+  "bundleSha256": "e59e4a14ba74b49ddab4877c689df9349493b3a26a6fb18a50f918531525ed3b",
+  "note": "神奈川中央交通（神奈中バス）：98系統（2276停留所、1000便）の時刻表および運賃データを収録（町田・相模原・厚木・藤沢・茅ヶ崎・横浜エリア等）。祝日ダイヤ対応（2027年末まで）。"
+}

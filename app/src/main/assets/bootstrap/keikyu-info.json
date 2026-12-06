@@ -1,0 +1,17 @@
+{
+  "operator": "京急電鉄",
+  "railways": 5,
+  "stations": 77,
+  "rawDepartureEvents": 43478,
+  "trips": 4123,
+  "stopTimesRows": 47643,
+  "receivedFares": 1000,
+  "supplementedFares": 3782,
+  "calendarStart": "2026-03-14",
+  "calendarEnd": "2027-12-31",
+  "size": 29548544,
+  "sha256": "e1dce2a25ba7214fc9cdb0cb21a4e1453c08838d60f06935b031cbc1f4e658e8",
+  "compressedSize": 2822289,
+  "bundleSha256": "992af542aa6bbb4195439a957e71cbe97431c0060783e10a1591dd061d81965f",
+  "note": "京急電鉄：全5路線（77駅）の全発車時刻（43478件、4123便）および普通旅客運賃（提供データ 1000件・全駅間補完 3782区間）を完全収録。モーニング・ウィング号／イブニング・ウィング号は別途Wing Ticket（300円）が必要です。祝日ダイヤ対応（2027年末まで）。"
+}
