@@ -8,12 +8,12 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 
 data class GitHubReleaseInfo(
     val tagName: String,
@@ -33,106 +33,289 @@ sealed class AppUpdateCheckResult {
 }
 
 sealed class AppDownloadResult {
-    data class Success(val apkFile: File) : AppDownloadResult()
+    data class Success(val apkFile: File, val reusedCache: Boolean = false) : AppDownloadResult()
     data class Failure(val message: String) : AppDownloadResult()
+}
+
+enum class ApkInstallLaunchResult {
+    INSTALLER_LAUNCHED,
+    PERMISSION_SETTINGS_OPENED
 }
 
 object AppUpdateManager {
     private const val GITHUB_REPO_OWNER = "subsun823-cyber"
     private const val GITHUB_REPO_NAME = "OfflineTransitMap"
     const val LATEST_RELEASE_API_URL = "https://api.github.com/repos/$GITHUB_REPO_OWNER/$GITHUB_REPO_NAME/releases/latest"
+    const val RELEASES_LIST_API_URL = "https://api.github.com/repos/$GITHUB_REPO_OWNER/$GITHUB_REPO_NAME/releases?per_page=15"
 
     /**
      * 現在インストールされているアプリのバージョン名を取得
      */
     fun getCurrentVersionName(context: Context): String {
         return try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.1"
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.2"
         } catch (_: Exception) {
-            "1.1"
+            "1.2"
+        }
+    }
+
+    /**
+     * Android 8.0+ で「不明なアプリのインストール」権限が許可済みか確認する。
+     */
+    fun canRequestPackageInstalls(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+        } else {
+            true
         }
     }
 
     /**
      * GitHub Releases API を取得して最新リリース情報をチェックする。
+     * - `/releases/latest` に `.apk` が含まれていれば 1 回の通信で完了。
+     * - 時刻表データ用リリース（`transit-data-latest` 等）が Latest になっていて `.apk` が無い場合や
+     *   404 の場合は、自動的に `/releases?per_page=15` から「APK添付済みの最新正式リリース」を探索する。
      */
     suspend fun checkUpdate(context: Context, customApiUrl: String? = null): AppUpdateCheckResult = withContext(Dispatchers.IO) {
+        val currentVersion = getCurrentVersionName(context)
         val targetUrl = customApiUrl?.trim()?.takeIf { it.isNotBlank() } ?: LATEST_RELEASE_API_URL
-        var connection: HttpURLConnection? = null
         try {
-            val url = URL(targetUrl)
-            connection = (url.openConnection() as HttpURLConnection).apply {
+            val primaryResp = fetchGitHubJson(targetUrl)
+            var bestRelease: GitHubReleaseInfo? = null
+
+            if (primaryResp.first in 200..299 && primaryResp.second.isNotBlank()) {
+                bestRelease = selectBestApkReleaseFromJson(primaryResp.second, currentVersion)
+            }
+
+            // Latest に APK が無い（データ用リリースが Latest 等）場合はリリース一覧へ自動フォールバック
+            if (bestRelease == null && customApiUrl.isNullOrBlank()) {
+                val listResp = fetchGitHubJson(RELEASES_LIST_API_URL)
+                if (listResp.first in 200..299 && listResp.second.isNotBlank()) {
+                    bestRelease = selectBestApkReleaseFromJson(listResp.second, currentVersion)
+                } else if (primaryResp.first !in 200..299) {
+                    return@withContext AppUpdateCheckResult.Error("サーバーから応答コード ${primaryResp.first} を受信しました。")
+                }
+            } else if (primaryResp.first !in 200..299) {
+                return@withContext AppUpdateCheckResult.Error("サーバーから応答コード ${primaryResp.first} を受信しました。")
+            }
+
+            val info = bestRelease
+                ?: return@withContext AppUpdateCheckResult.Error("APKファイルを含むリリースが見つかりませんでした。")
+
+            if (info.isNewerThanCurrent) {
+                AppUpdateCheckResult.UpdateAvailable(info)
+            } else {
+                AppUpdateCheckResult.UpToDate(currentVersion, info.versionName)
+            }
+        } catch (e: Exception) {
+            AppUpdateCheckResult.Error("更新確認に失敗しました: ${e.localizedMessage ?: e.message}")
+        }
+    }
+
+    private fun fetchGitHubJson(urlStr: String): Pair<Int, String> {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 10000
                 readTimeout = 15000
                 setRequestProperty("Accept", "application/vnd.github.v3+json")
                 setRequestProperty("User-Agent", "OfflineTransitMap-AndroidApp")
             }
-
-            val responseCode = connection.responseCode
-            if (responseCode !in 200..299) {
-                return@withContext AppUpdateCheckResult.Error("サーバーから応答コード $responseCode を受信しました。")
-            }
-
-            val jsonStr = connection.inputStream.bufferedReader().use { it.readText() }
-            val root = JSONObject(jsonStr)
-
-            val tagName = root.optString("tag_name", "")
-            val releaseTitle = root.optString("name", tagName)
-            val releaseNotes = root.optString("body", "")
-
-            // assets から .apk を探す
-            var apkUrl: String? = null
-            var apkFileName = "OfflineTransitMap-latest.apk"
-            var apkSize = 0L
-
-            val assets = root.optJSONArray("assets")
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val asset = assets.getJSONObject(i)
-                    val name = asset.optString("name", "")
-                    if (name.endsWith(".apk", ignoreCase = true)) {
-                        apkUrl = asset.optString("browser_download_url", "")
-                        apkFileName = name
-                        apkSize = asset.optLong("size", 0L)
-                        break
-                    }
-                }
-            }
-
-            if (apkUrl.isNullOrBlank()) {
-                return@withContext AppUpdateCheckResult.Error("最新リリースにAPKファイルが見つかりませんでした。")
-            }
-
-            val currentVersion = getCurrentVersionName(context)
-            val cleanTagName = tagName.removePrefix("v").removePrefix("V")
-            val isNewer = isVersionNewer(currentVersion, cleanTagName)
-
-            val info = GitHubReleaseInfo(
-                tagName = tagName,
-                versionName = cleanTagName,
-                releaseTitle = releaseTitle,
-                releaseNotes = releaseNotes,
-                apkUrl = apkUrl,
-                apkFileName = apkFileName,
-                apkSize = apkSize,
-                isNewerThanCurrent = isNewer
-            )
-
-            if (isNewer) {
-                AppUpdateCheckResult.UpdateAvailable(info)
+            val code = connection.responseCode
+            val body = if (code in 200..299) {
+                connection.inputStream.bufferedReader().use { it.readText() }
             } else {
-                AppUpdateCheckResult.UpToDate(currentVersion, cleanTagName)
+                runCatching { connection.errorStream?.close() }
+                ""
             }
-        } catch (e: Exception) {
-            AppUpdateCheckResult.Error("更新確認に失敗しました: ${e.localizedMessage ?: e.message}")
+            Pair(code, body)
         } finally {
             connection?.disconnect()
         }
     }
 
+    // =========================================================================
+    // Pure-Kotlin JSON パーサー＆APK付き最新リリース選定（JVM単体テスト対応）
+    // =========================================================================
+
+    private class MiniJsonParser(private val s: String) {
+        private var i = 0
+        private val n = s.length
+
+        fun parse(): Any? {
+            skipWs()
+            if (i >= n) return null
+            return parseValue()
+        }
+
+        private fun skipWs() {
+            while (i < n && s[i] <= ' ') i++
+        }
+
+        private fun parseValue(): Any? {
+            skipWs()
+            if (i >= n) return null
+            return when (s[i]) {
+                '{' -> parseObject()
+                '[' -> parseArray()
+                '"' -> parseString()
+                't' -> { i += 4; true }
+                'f' -> { i += 5; false }
+                'n' -> { i += 4; null }
+                else -> parseNumber()
+            }
+        }
+
+        private fun parseObject(): Map<String, Any?> {
+            i++
+            val map = LinkedHashMap<String, Any?>()
+            skipWs()
+            if (i < n && s[i] == '}') { i++; return map }
+            while (i < n) {
+                skipWs()
+                if (i >= n || s[i] != '"') break
+                val key = parseString()
+                skipWs()
+                if (i < n && s[i] == ':') i++
+                map[key] = parseValue()
+                skipWs()
+                if (i < n && s[i] == ',') {
+                    i++
+                } else {
+                    if (i < n && s[i] == '}') i++
+                    break
+                }
+            }
+            return map
+        }
+
+        private fun parseArray(): List<Any?> {
+            i++
+            val list = ArrayList<Any?>()
+            skipWs()
+            if (i < n && s[i] == ']') { i++; return list }
+            while (i < n) {
+                list.add(parseValue())
+                skipWs()
+                if (i < n && s[i] == ',') {
+                    i++
+                } else {
+                    if (i < n && s[i] == ']') i++
+                    break
+                }
+            }
+            return list
+        }
+
+        private fun parseString(): String {
+            i++
+            val sb = StringBuilder()
+            while (i < n) {
+                val c = s[i++]
+                if (c == '"') return sb.toString()
+                if (c == '\\' && i < n) {
+                    when (val esc = s[i++]) {
+                        '"', '\\', '/' -> sb.append(esc)
+                        'b' -> sb.append('\b')
+                        'f' -> sb.append('\u000C')
+                        'n' -> sb.append('\n')
+                        'r' -> sb.append('\r')
+                        't' -> sb.append('\t')
+                        'u' -> {
+                            if (i + 4 <= n) {
+                                s.substring(i, i + 4).toIntOrNull(16)?.let { sb.append(it.toChar()) }
+                                i += 4
+                            }
+                        }
+                        else -> sb.append(esc)
+                    }
+                } else {
+                    sb.append(c)
+                }
+            }
+            return sb.toString()
+        }
+
+        private fun parseNumber(): Number {
+            val start = i
+            while (i < n) {
+                val c = s[i]
+                if (c in '0'..'9' || c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E') i++ else break
+            }
+            val token = s.substring(start, i)
+            return token.toLongOrNull() ?: token.toDoubleOrNull() ?: 0L
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun extractReleaseFromObject(obj: Map<String, Any?>, currentVersion: String): GitHubReleaseInfo? {
+        if ((obj["draft"] as? Boolean) == true) return null
+        if ((obj["prerelease"] as? Boolean) == true) return null
+
+        val tagName = (obj["tag_name"] as? String)?.trim().orEmpty()
+        if (tagName.isEmpty()) return null
+        val releaseTitle = (obj["name"] as? String)?.trim().orEmpty().ifBlank { tagName }
+        val releaseNotes = (obj["body"] as? String).orEmpty()
+
+        val assets = obj["assets"] as? List<*> ?: return null
+        var apkUrl: String? = null
+        var apkFileName = "OfflineTransitMap-latest.apk"
+        var apkSize = 0L
+
+        for (rawAsset in assets) {
+            val asset = rawAsset as? Map<String, Any?> ?: continue
+            val name = (asset["name"] as? String)?.trim().orEmpty()
+            val url = (asset["browser_download_url"] as? String)?.trim().orEmpty()
+            if (name.endsWith(".apk", ignoreCase = true) && url.isNotBlank()) {
+                apkUrl = url
+                apkFileName = name
+                apkSize = (asset["size"] as? Number)?.toLong() ?: 0L
+                break
+            }
+        }
+        if (apkUrl.isNullOrBlank()) return null
+
+        val cleanTagName = tagName.removePrefix("v").removePrefix("V")
+        return GitHubReleaseInfo(
+            tagName = tagName,
+            versionName = cleanTagName,
+            releaseTitle = releaseTitle,
+            releaseNotes = releaseNotes,
+            apkUrl = apkUrl,
+            apkFileName = apkFileName,
+            apkSize = apkSize,
+            isNewerThanCurrent = isVersionNewer(currentVersion, cleanTagName)
+        )
+    }
+
     /**
-     * バージョン番号比較（例: 1.2 > 1.1）
+     * GitHub API の単一リリースJSON（`{...}`）またはリリース一覧JSON（`[...]`）から、
+     * ドラフト・プレリリース・APK未添付リリースを除外した最新バージョンの APK リリースを返す。
+     */
+    @Suppress("UNCHECKED_CAST")
+    internal fun selectBestApkReleaseFromJson(jsonText: String, currentVersion: String): GitHubReleaseInfo? {
+        if (jsonText.isBlank()) return null
+        val parsed = runCatching { MiniJsonParser(jsonText).parse() }.getOrNull() ?: return null
+        return when (parsed) {
+            is Map<*, *> -> extractReleaseFromObject(parsed as Map<String, Any?>, currentVersion)
+            is List<*> -> {
+                var best: GitHubReleaseInfo? = null
+                for (item in parsed) {
+                    val obj = item as? Map<String, Any?> ?: continue
+                    val candidate = extractReleaseFromObject(obj, currentVersion) ?: continue
+                    if (best == null || isVersionNewer(best.versionName, candidate.versionName)) {
+                        best = candidate
+                    }
+                }
+                best
+            }
+            else -> null
+        }
+    }
+
+    /**
+     * バージョン番号比較（例: 1.2 > 1.1, 1.10 > 1.2, 1.2.1 > 1.2）
      */
     fun isVersionNewer(current: String, latest: String): Boolean {
         try {
@@ -153,19 +336,69 @@ object AppUpdateManager {
                 if (l < c) return false
             }
             return false
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             return current != latest
         }
     }
 
     /**
-     * APKをダウンロードする。
+     * キャッシュ済みのAPKファイルが破損なくサイズ・ZIPヘッダ整合しているかを検証する純粋関数。
+     */
+    internal fun isValidCachedApkFile(file: File, expectedSize: Long): Boolean {
+        if (!file.isFile || file.length() < 1024L) return false
+        if (expectedSize > 0L && file.length() != expectedSize) return false
+        return runCatching {
+            val header = ByteArray(4)
+            val read = file.inputStream().use { it.read(header) }
+            read == 4 &&
+                header[0] == 0x50.toByte() &&
+                header[1] == 0x4B.toByte() &&
+                header[2] == 0x03.toByte() &&
+                header[3] == 0x04.toByte()
+        }.getOrDefault(false)
+    }
+
+    /**
+     * 指定リリースに対応するダウンロード済み有効APKキャッシュがあれば返す。
+     */
+    fun findCachedValidApk(context: Context, info: GitHubReleaseInfo): File? {
+        val cacheDir = context.externalCacheDir ?: context.cacheDir
+        val updatesDir = File(cacheDir, "updates")
+        val safeApkName = File(info.apkFileName).name.ifBlank { "update.apk" }
+        val candidate = File(updatesDir, safeApkName)
+        return if (isValidCachedApkFile(candidate, info.apkSize)) candidate else null
+    }
+
+    /**
+     * ダウンロード進捗を人間が読みやすい MB 表記へ整形する。
+     */
+    internal fun formatDownloadProgressMb(downloadedBytes: Long, totalBytes: Long, percent: Int): String {
+        val dlMb = downloadedBytes / (1024.0 * 1024.0)
+        return if (totalBytes > 0L) {
+            val totMb = totalBytes / (1024.0 * 1024.0)
+            String.format(Locale.US, "%.1f MB / %.1f MB (%d%%)", dlMb, totMb, percent.coerceIn(0, 100))
+        } else {
+            String.format(Locale.US, "%.1f MB ダウンロード済み", dlMb)
+        }
+    }
+
+    /**
+     * APKをダウンロードする（すでに完全なキャッシュが存在する場合は再ダウンロードせず即再利用）。
      */
     suspend fun downloadApk(
         context: Context,
         info: GitHubReleaseInfo,
-        onProgress: (percent: Int) -> Unit
+        onProgress: (percent: Int) -> Unit,
+        onProgressDetail: ((downloadedBytes: Long, totalBytes: Long, percent: Int) -> Unit)? = null
     ): AppDownloadResult = withContext(Dispatchers.IO) {
+        // 既存キャッシュがサイズ・APKマジックバイト共に完全なら 0 バイトで即再利用
+        findCachedValidApk(context, info)?.let { cached ->
+            val sz = cached.length()
+            onProgress(100)
+            onProgressDetail?.invoke(sz, sz, 100)
+            return@withContext AppDownloadResult.Success(cached, reusedCache = true)
+        }
+
         val cacheDir = context.externalCacheDir ?: context.cacheDir
         val updatesDir = File(cacheDir, "updates")
         if (!updatesDir.exists()) updatesDir.mkdirs()
@@ -221,6 +454,7 @@ object AppUpdateManager {
             val buffer = ByteArray(32 * 1024)
             var downloadedBytes = 0L
             var lastReportedPercent = -1
+            var lastReportedBytes = 0L
 
             while (true) {
                 val read = inputStream.read(buffer)
@@ -228,12 +462,15 @@ object AppUpdateManager {
                 outputStream.write(buffer, 0, read)
                 downloadedBytes += read
 
-                if (totalBytes > 0) {
-                    val percent = ((downloadedBytes * 100) / totalBytes).toInt().coerceIn(0, 99)
-                    if (percent != lastReportedPercent) {
-                        lastReportedPercent = percent
-                        onProgress(percent)
-                    }
+                val percent = if (totalBytes > 0) {
+                    ((downloadedBytes * 100) / totalBytes).toInt().coerceIn(0, 99)
+                } else 0
+
+                if (percent != lastReportedPercent || (downloadedBytes - lastReportedBytes) >= 512 * 1024L) {
+                    lastReportedPercent = percent
+                    lastReportedBytes = downloadedBytes
+                    onProgress(percent)
+                    onProgressDetail?.invoke(downloadedBytes, totalBytes, percent)
                 }
             }
             outputStream.flush()
@@ -248,9 +485,7 @@ object AppUpdateManager {
                 return@withContext AppDownloadResult.Failure("APKのダウンロードが途中で中断されました ($downloadedBytes / $totalBytes bytes)")
             }
             // APK (ZIP) マジックバイト検証
-            val header = ByteArray(4)
-            val readHead = tempFile.inputStream().use { it.read(header) }
-            if (readHead < 4 || header[0] != 0x50.toByte() || header[1] != 0x4B.toByte()) {
+            if (!isValidCachedApkFile(tempFile, expectedSize = 0L)) {
                 tempFile.delete()
                 return@withContext AppDownloadResult.Failure("ダウンロードしたファイルが有効なAPKではありません。")
             }
@@ -260,8 +495,18 @@ object AppUpdateManager {
                 return@withContext AppDownloadResult.Failure("ダウンロードファイルの配置に失敗しました。")
             }
 
+            // 古いバージョンのAPKキャッシュを掃除してストレージ圧迫を防止
+            runCatching {
+                updatesDir.listFiles()?.forEach { f ->
+                    if (f.isFile && f.name != destFile.name && (f.name.endsWith(".apk", true) || f.name.endsWith(".tmp", true))) {
+                        f.delete()
+                    }
+                }
+            }
+
             onProgress(100)
-            AppDownloadResult.Success(destFile)
+            onProgressDetail?.invoke(destFile.length(), destFile.length(), 100)
+            AppDownloadResult.Success(destFile, reusedCache = false)
         } catch (e: kotlinx.coroutines.CancellationException) {
             if (tempFile.exists()) tempFile.delete()
             throw e
@@ -276,9 +521,10 @@ object AppUpdateManager {
     }
 
     /**
-     * システムのパッケージインストーラーを起動してAPKのインストールを行う。
+     * システムのパッケージインストーラーを起動する。
+     * 権限未許可の場合は設定画面を開き、`PERMISSION_SETTINGS_OPENED` を返す（画面復帰時に自動再開可能）。
      */
-    fun installApk(context: Context, apkFile: File) {
+    fun launchApkInstall(context: Context, apkFile: File): ApkInstallLaunchResult {
         if (!apkFile.exists() || !apkFile.isFile) {
             throw IllegalArgumentException("APKファイルが存在しません: ${apkFile.absolutePath}")
         }
@@ -291,7 +537,7 @@ object AppUpdateManager {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(intent)
-                return
+                return ApkInstallLaunchResult.PERMISSION_SETTINGS_OPENED
             }
         }
 
@@ -308,5 +554,13 @@ object AppUpdateManager {
         }
 
         context.startActivity(installIntent)
+        return ApkInstallLaunchResult.INSTALLER_LAUNCHED
+    }
+
+    /**
+     * 既存呼び出し元との互換用ラッパー
+     */
+    fun installApk(context: Context, apkFile: File) {
+        launchApkInstall(context, apkFile)
     }
 }

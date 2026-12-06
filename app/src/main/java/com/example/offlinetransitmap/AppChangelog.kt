@@ -24,6 +24,18 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-06-app-update-manager-fallback-cache-auto-resume",
+            date = "2026/12/06",
+            category = ChangeCategory.FEATURE,
+            title = "アプリ内アップデート機能を強化（APK付きリリース自動探索・キャッシュ再利用・権限許可後の自動再開・MB進捗表示）",
+            summary = "GitHub Releases 経由のアプリ更新をさらに確実・快適にしました。①時刻表データ用リリースがLatestになった場合でも、リリース一覧（/releases）からドラフト・プレリリースを除外して「APK添付済みの最新正式リリース」を自動探索するよう改善。②ダウンロード済みAPKのサイズ＆ZIPヘッダを検証してキャッシュ再利用（690MBの再ダウンロードを防止）し、古いAPKキャッシュを自動掃除。③ダウンロード中に「〇〇.〇 MB / 〇〇.〇 MB (%)」の詳細進捗を表示。④初回「不明なアプリのインストール」権限設定から戻った際に、もう一度押さなくても自動でパッケージインストーラーを起動するよう改善しました。",
+            modifiedFiles = listOf(
+                "AppUpdateManager.kt",
+                "SettingsScreen.kt",
+                "AppUpdateManagerTest.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-06-new-pc-and-shared-pc-setup-guide",
             date = "2026/12/06",
             category = ChangeCategory.FEATURE,

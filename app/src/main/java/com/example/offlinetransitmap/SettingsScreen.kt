@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,7 +40,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.semantics.Role
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -120,7 +124,36 @@ fun SettingsScreen(
     var isCheckingAppUpdate by remember { mutableStateOf(false) }
     var isDownloadingAppUpdate by remember { mutableStateOf(false) }
     var appUpdateProgressPercent by remember { mutableStateOf(0) }
+    var appUpdateProgressDetail by remember { mutableStateOf<String?>(null) }
+    var pendingInstallApkFile by remember { mutableStateOf<File?>(null) }
     var showChangelogDialog by remember { mutableStateOf(false) }
+
+    // 「不明なアプリのインストール」権限設定から戻ってきた際、ダウンロード済みAPKで自動的にインストーラーを再開
+    val settingsLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(settingsLifecycleOwner, pendingInstallApkFile) {
+        val pendingFile = pendingInstallApkFile
+        if (pendingFile == null) {
+            onDispose { }
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME && pendingFile.isFile) {
+                    if (AppUpdateManager.canRequestPackageInstalls(context)) {
+                        pendingInstallApkFile = null
+                        appUpdateCheckStatus = "権限を確認しました。インストーラーを起動しています…"
+                        try {
+                            AppUpdateManager.launchApkInstall(context, pendingFile)
+                        } catch (e: Exception) {
+                            appUpdateCheckStatus = "インストーラーの起動に失敗しました: ${e.localizedMessage ?: e.message}"
+                        }
+                    }
+                }
+            }
+            settingsLifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                settingsLifecycleOwner.lifecycle.removeObserver(observer)
+            }
+        }
+    }
 
     suspend fun refreshPrefectureStates() {
         prefectureStates = withContext(Dispatchers.IO) {
@@ -1050,20 +1083,45 @@ fun SettingsScreen(
                         }
 
                         availableAppRelease?.let { release ->
+                            val hasCachedApk = remember(release, isDownloadingAppUpdate) {
+                                AppUpdateManager.findCachedValidApk(context, release) != null
+                            }
                             Button(
                                 onClick = {
                                     scope.launch {
                                         isDownloadingAppUpdate = true
                                         appUpdateProgressPercent = 0
-                                        appUpdateCheckStatus = "最新APK（${release.apkFileName}）をダウンロード中…"
-                                        val dlResult = AppUpdateManager.downloadApk(context, release) { pct ->
-                                            appUpdateProgressPercent = pct
+                                        appUpdateProgressDetail = null
+                                        appUpdateCheckStatus = if (hasCachedApk) {
+                                            "ダウンロード済みのAPK（${release.apkFileName}）を検証中…"
+                                        } else {
+                                            "最新APK（${release.apkFileName}）をダウンロード中…"
                                         }
+                                        val dlResult = AppUpdateManager.downloadApk(
+                                            context = context,
+                                            info = release,
+                                            onProgress = { pct -> appUpdateProgressPercent = pct },
+                                            onProgressDetail = { dl, tot, pct ->
+                                                appUpdateProgressDetail = AppUpdateManager.formatDownloadProgressMb(dl, tot, pct)
+                                            }
+                                        )
                                         when (dlResult) {
                                             is AppDownloadResult.Success -> {
-                                                appUpdateCheckStatus = "ダウンロード完了。インストーラーを起動します…"
                                                 try {
-                                                    AppUpdateManager.installApk(context, dlResult.apkFile)
+                                                    when (AppUpdateManager.launchApkInstall(context, dlResult.apkFile)) {
+                                                        ApkInstallLaunchResult.INSTALLER_LAUNCHED -> {
+                                                            pendingInstallApkFile = null
+                                                            appUpdateCheckStatus = if (dlResult.reusedCache) {
+                                                                "キャッシュ済みAPKでインストーラーを起動しました。"
+                                                            } else {
+                                                                "ダウンロード完了。インストーラーを起動しました。"
+                                                            }
+                                                        }
+                                                        ApkInstallLaunchResult.PERMISSION_SETTINGS_OPENED -> {
+                                                            pendingInstallApkFile = dlResult.apkFile
+                                                            appUpdateCheckStatus = "「この提供元のアプリを許可」をONにして戻ると、自動でインストールを開始します。"
+                                                        }
+                                                    }
                                                 } catch (e: Exception) {
                                                     appUpdateCheckStatus = "インストーラーの起動に失敗しました: ${e.localizedMessage ?: e.message}"
                                                 }
@@ -1072,12 +1130,19 @@ fun SettingsScreen(
                                                 appUpdateCheckStatus = "ダウンロード失敗: ${dlResult.message}"
                                             }
                                         }
+                                        appUpdateProgressDetail = null
                                         isDownloadingAppUpdate = false
                                     }
                                 },
                                 enabled = !isDownloadingAppUpdate
                             ) {
-                                Text(if (isDownloadingAppUpdate) "ダウンロード中…" else "更新をインストール")
+                                Text(
+                                    when {
+                                        isDownloadingAppUpdate -> "ダウンロード中…"
+                                        hasCachedApk -> "ダウンロード済みをインストール"
+                                        else -> "更新をインストール"
+                                    }
+                                )
                             }
                         }
                     }
@@ -1088,6 +1153,10 @@ fun SettingsScreen(
                             progress = { appUpdateProgressPercent / 100f },
                             modifier = Modifier.fillMaxWidth()
                         )
+                        appUpdateProgressDetail?.let { detail ->
+                            Spacer(Modifier.height(4.dp))
+                            SettingNote(detail)
+                        }
                     }
 
                     appUpdateCheckStatus?.let { status ->
