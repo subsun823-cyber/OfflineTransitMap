@@ -24,6 +24,18 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-06-new-pc-and-shared-pc-setup-guide",
+            date = "2026/12/06",
+            category = ChangeCategory.FEATURE,
+            title = "別PC・快活クラブ等の共用PC向けセットアップ復旧ガイドとアセット自動復元スクリプトを同梱",
+            summary = "新しいPCや快活クラブ等の共用PCでGitHubからリポジトリを取得し、最新Release APKから大容量オフラインデータ4ファイル（timetable.db / tokyo.pmtiles / keio-bus.bundle / roads_kanto.db）を1コマンドで自動展開・ビルド・プッシュ・認証消去まで完了できる手順書（docs/NEW_PC_SETUP_GUIDE.md, README.md）とPowerShell自動復元スクリプト（tools/restore_offline_assets_from_apk.ps1）を同梱しました。",
+            modifiedFiles = listOf(
+                "README.md",
+                "docs/NEW_PC_SETUP_GUIDE.md",
+                "tools/restore_offline_assets_from_apk.ps1"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-06-release-v1-2-version-bump",
             date = "2026/12/06",
             category = ChangeCategory.FEATURE,
