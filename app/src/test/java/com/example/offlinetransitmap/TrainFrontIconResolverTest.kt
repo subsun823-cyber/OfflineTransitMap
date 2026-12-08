@@ -65,11 +65,13 @@ class TrainFrontIconResolverTest {
         assertEquals("boso_209", TrainFrontIconResolver.resolveIconKey("JR内房線"))
         assertEquals("shonan_tokaido", TrainFrontIconResolver.resolveIconKey("東海道線", operatorLabel = "JR東日本", fromName = "東京", toName = "熱海"))
 
-        // JR東海 在来線（313系 / 373系ホームライナー / 285系サンライズ）
+        // JR東海 在来線（東海道本線・身延線 313系 / 御殿場線 315系 / 御殿場線特急ふじさん MSE / 373系 / 285系）
         assertEquals("jr_central_313", TrainFrontIconResolver.resolveIconKey("東海道本線", operatorLabel = "JR東海", fromName = "熱海", toName = "静岡"))
         assertEquals("jr_central_313", TrainFrontIconResolver.resolveIconKey("東海道本線", fromName = "沼津", toName = "富士"))
-        assertEquals("jr_central_313", TrainFrontIconResolver.resolveIconKey("御殿場線"))
+        assertEquals("jr_central_315", TrainFrontIconResolver.resolveIconKey("御殿場線"))
+        assertEquals("odakyu_romancecar", TrainFrontIconResolver.resolveIconKey("御殿場線特急（ふじさん）", trainType = "特急"))
         assertEquals("jr_central_313", TrainFrontIconResolver.resolveIconKey("身延線"))
+        assertEquals("jr_central_373", TrainFrontIconResolver.resolveIconKey("身延線", trainType = "特急ふじかわ"))
         assertEquals("jr_central_373", TrainFrontIconResolver.resolveIconKey("ホームライナー", operatorLabel = "JR東海"))
         assertEquals("sunrise_285", TrainFrontIconResolver.resolveIconKey("サンライズ出雲・瀬戸", operatorLabel = "JR東海"))
     }

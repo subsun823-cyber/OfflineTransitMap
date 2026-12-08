@@ -232,20 +232,82 @@ object PlatformAndCarResolver {
         val curSt = stationName.removeSuffix("駅").substringBefore("(").substringBefore("（").trim()
         val dest = headsign.removeSuffix("行").removeSuffix("ゆき").removeSuffix("方面").removeSuffix("駅").substringBefore("(").substringBefore("（").trim()
 
-        // 0. JR東海 東海道本線（熱海〜豊橋）および寝台特急・特急・ホームライナー
-        //    ※ 静岡地区の普通列車は 315系4両 / 313系2〜6両 / 併結運用など便ごとに編成が異なるため、
-        //      誤ってJR東日本仕様の「15両編成」を出さず、確定編成の列車のみ両数を返す
+        // 0. JR東海（御殿場線・身延線・東海道本線）および静岡・伊豆・箱根・富士急エリア各路線
         if (type.contains("サンライズ") || line.contains("サンライズ")) {
             return 14 // 285系 瀬戸7両＋出雲7両（東京〜岡山 14両併結）
         }
-        if (type.contains("ふじかわ") || line.contains("ふじかわ")) {
-            return 3 // 373系 固定3両編成
+        // 御殿場線（2027年〜 普通は315系4両編成、特急ふじさんは小田急60000形MSE 6両編成）
+        if (type.contains("ふじさん") || line.contains("ふじさん") ||
+            (line.contains("御殿場") && (line.contains("特急") || type.contains("特急")))
+        ) {
+            return 6
+        }
+        if (line.contains("御殿場")) {
+            return 4 // JR東海 315系3000番台 4両編成
+        }
+        // 身延線（特急ふじかわ 373系 3両 / 普通 313系 2両ワンマン基本）
+        if (type.contains("ふじかわ") || line.contains("ふじかわ") ||
+            (line.contains("身延") && (line.contains("特急") || type.contains("特急")))
+        ) {
+            return 3
+        }
+        if (line.contains("身延")) {
+            return 2
         }
         if (type.contains("ホームライナー") || line.contains("ホームライナー")) {
             return 3 // 373系 基本3両編成
         }
+        // 特急踊り子・サフィール踊り子（サフィール8両 / 駿豆線・修善寺編成5両 / 伊豆急下田編成9両）
+        if (type.contains("サフィール") || line.contains("サフィール")) {
+            return 8
+        }
         if (type.contains("踊り子") || line.contains("踊り子")) {
-            return if (dest in setOf("修善寺", "三島") || curSt == "三島") 5 else 9
+            return if (line.contains("駿豆") || dest in setOf("修善寺", "三島") || curSt == "三島") 5 else 9
+        }
+        // 伊豆急行線（普通：3両 / 特急：踊り子9両・サフィール8両）
+        if (line.contains("伊豆急")) {
+            return if (type.contains("特急") || line.contains("特急")) 9 else 3
+        }
+        // 伊豆箱根鉄道 駿豆線（普通：3000系/7000系 3両 / 特急踊り子：5両）
+        if (line.contains("駿豆")) {
+            return if (type.contains("特急") || line.contains("特急")) 5 else 3
+        }
+        // 伊豆箱根鉄道 大雄山線（5000系 固定3両）
+        if (line.contains("大雄山")) {
+            return 3
+        }
+        // 静岡鉄道 静岡清水線（A3000形 固定2両）
+        if (line.contains("静岡清水") || line.contains("静岡鉄道") || op.contains("静岡鉄道")) {
+            return 2
+        }
+        // 岳南電車 岳南線（7000形 主力1両単行）
+        if (line.contains("岳南") || op.contains("岳南")) {
+            return 1
+        }
+        // 大井川鐵道 大井川本線（近鉄16000系・南海21000系等 2両編成）
+        if (line.contains("大井川") || op.contains("大井川")) {
+            return 2
+        }
+        // 天竜浜名湖鉄道（TH2100形 1両単行）
+        if (line.contains("天竜浜名湖") || op.contains("天竜浜名湖")) {
+            return 1
+        }
+        // 遠州鉄道（2000形・1000形 基本2両編成）
+        if (line.contains("遠州鉄道") || op.contains("遠州鉄道")) {
+            return 2
+        }
+        // 富士急行線（6000系 3両 / 富士回遊・フジサン特急 3両）
+        if (line.contains("富士急") || op.contains("富士急")) {
+            return 3
+        }
+        // 小田急箱根（箱根登山電車: 箱根湯本〜強羅 3両 / 小田原〜箱根湯本 4両 / ロマンスカー 7両）
+        if (line.contains("箱根登山") || op.contains("小田急箱根") || op.contains("箱根登山")) {
+            val mountainStops = setOf("塔ノ沢", "大平台", "宮ノ下", "小涌谷", "彫刻の森", "強羅")
+            return when {
+                type.contains("特急") || type.contains("ロマンスカー") || type.contains("はこね") -> 7
+                curSt in mountainStops || dest in mountainStops -> 3
+                else -> 4
+            }
         }
         val isJrCentralTokaido = op.contains("JR東海") || op.contains("ＪＲ東海") || op.contains("東海旅客") ||
             (line.contains("東海道") && (curSt in jrCentralTokaidoStations || dest in jrCentralTokaidoStations))
@@ -382,44 +444,132 @@ object PlatformAndCarResolver {
         // 9. 11両編成
         if (line.contains("山手")) return 11
 
-        // 10. 10両編成 (首都圏通勤路線の主力)
+        // 10. 首都圏大手私鉄の路線・種別ごとの実車準拠両数
+        // 京王電鉄（競馬場線2両 / 動物園線4両 / 井の頭線5両 / 本線・高尾線・相模原線: 各停8両・優等/都営直通/ライナー10両）
+        if (line.contains("競馬場線") || curSt == "府中競馬正門前" || dest == "府中競馬正門前") return 2
+        if (line.contains("動物園線") || curSt == "多摩動物公園" || dest == "多摩動物公園") {
+            if (!line.contains("モノレール")) return 4
+        }
+        if (line.contains("井の頭")) return 5
+        if (line.contains("京王") || line.contains("高尾線") || line.contains("相模原線")) {
+            val isLocalOnly = (type.contains("各駅") || type.contains("各停") || type == "普通") &&
+                dest !in setOf("本八幡", "大島", "瑞江", "岩本町")
+            return if (isLocalOnly) 8 else 10
+        }
+
+        // 小田急電鉄（特急ふじさん/えのしま6両・はこね等7両 / 江ノ島線・多摩線各停6両 / 小田原線各停8両 / 急行・快急10両）
+        if (line.contains("小田急") || op.contains("小田急") || line.contains("小田原線") ||
+            line.contains("江ノ島線") || (line.contains("多摩線") && !line.contains("西武"))
+        ) {
+            return when {
+                type.contains("ふじさん") || type.contains("えのしま") || type.contains("メトロえのしま") -> 6
+                type.contains("特急") || type.contains("ロマンスカー") || type.contains("はこね") ||
+                    type.contains("モーニングウェイ") || type.contains("ホームウェイ") -> 7
+                type.contains("急行") || type.contains("準急") || dest in setOf("我孫子", "綾瀬", "取手", "柏", "松戸") -> 10
+                line.contains("江ノ島") || line.contains("多摩線") -> 6
+                else -> 8
+            }
+        }
+
+        // 東急電鉄（東横・みなとみらい: 各停8両・優等10両 / 田園都市10両 / 目黒・新横浜8両 / 大井町: 急行7両・各停5両 / 池上・多摩川3両 / 世田谷・こどもの国2両）
+        if (line.contains("世田谷") || line.contains("こどもの国")) return 2
+        if (line.contains("池上") || line.contains("東急多摩川")) return 3
+        if (line.contains("大井町")) return if (type.contains("急行")) 7 else 5
+        if (line.contains("東横") || line.contains("みなとみらい")) {
+            return if (type.contains("各駅") || type.contains("各停") || type == "普通") 8 else 10
+        }
+        if (line.contains("目黒線") || line.contains("東急新横浜")) return 8
+        if (line.contains("田園都市")) return 10
+
+        // 京急電鉄（大師線4両 / 普通6両 / 快特・特急・急行・ウィング8両）
+        if (line.contains("京急") || op.contains("京急") || line.contains("空港線") || line.contains("久里浜線") || line.contains("逗子線")) {
+            return when {
+                line.contains("大師") -> 4
+                type.contains("普通") || type.contains("各駅") || type.contains("各停") -> 6
+                else -> 8
+            }
+        }
+
+        // 京成電鉄・北総線（金町線4両 / 千葉線・千原線・普通6両 / 快速・特急・アクセス特急・スカイライナー・北総8両）
+        if (line.contains("京成") || op.contains("京成") || line.contains("北総")) {
+            return when {
+                line.contains("金町") -> 4
+                line.contains("千葉線") || line.contains("千原線") -> 6
+                !line.contains("北総") && (type.contains("普通") || type.contains("各駅") || type.contains("各停")) -> 6
+                else -> 8
+            }
+        }
+
+        // 相鉄線（目黒線直通8両 / 本線・いずみ野線・JR直通10両）
+        if (line.contains("相鉄") || op.contains("相鉄") || line.contains("いずみ野")) {
+            return if (dest in setOf("目黒", "赤羽岩淵", "浦和美園", "西高島平", "高島平") || line.contains("目黒")) 8 else 10
+        }
+
+        // 西武鉄道（池袋・新宿・拝島: 特急8両・各停8両・優等10両 / 国分寺6両）
+        if (line.contains("国分寺線")) return 6
+        if (line.contains("西武") || op.contains("西武") ||
+            line.contains("池袋線") || line.contains("拝島") ||
+            (line.contains("新宿線") && !line.contains("都営"))
+        ) {
+            return when {
+                type.contains("特急") || type.contains("ラビュー") || type.contains("小江戸") ||
+                    type.contains("ちちぶ") || type.contains("むさし") -> 8
+                type.contains("各駅") || type.contains("各停") || type == "普通" -> 8
+                else -> 10
+            }
+        }
+
+        // 東武鉄道（特急スペーシア/りょうもう6両・リバティ3両 / スカイツリー・伊勢崎: 半蔵門直通10両・日比谷直通7両・浅草普通6両 / 野田6両 / 佐野3両 / 亀戸・大師・小泉・桐生2両）
+        if (line.contains("亀戸線") || line.contains("大師線") || line.contains("小泉線") || line.contains("桐生線")) return 2
+        if (line.contains("佐野線")) return 3
+        if (line.contains("東武アーバン") || line.contains("野田線")) return 6
+        if (line.contains("東武") || op.contains("東武") || line.contains("スカイツリー") || line.contains("伊勢崎") || line.contains("日光")) {
+            return when {
+                type.contains("リバティ") -> 3
+                type.contains("特急") || type.contains("スペーシア") || type.contains("りょうもう") ||
+                    type.contains("けごん") || type.contains("きぬ") -> 6
+                dest in setOf("中目黒", "北千住", "東武動物公園", "南栗橋") &&
+                    (type.contains("普通") || type.contains("各駅") || type.contains("各停")) &&
+                    curSt != "浅草" && dest != "浅草" -> 7
+                dest in setOf("中央林間", "長津田", "渋谷", "押上", "清澄白河") ||
+                    type.contains("急行") || type.contains("準急") -> 10
+                else -> 6
+            }
+        }
+
+        // 11. 10両編成 (JR通勤主力・東京メトロ/都営10両路線)
         if (line.contains("京浜東北") || line.contains("根岸") ||
             line.contains("中央・総武") || line.contains("総武各駅") || line.contains("総武線各駅") ||
             line.contains("中央線各駅") || line.contains("京葉") || line.contains("常磐線各駅") ||
             line.contains("東西線") || line.contains("千代田") || line.contains("有楽町") ||
-            line.contains("半蔵門") || line.contains("副都心") || line.contains("都営新宿") ||
-            line.contains("田園都市") || line.contains("東横") || line.contains("相鉄") ||
-            line.contains("西武池袋") || line.contains("池袋線") ||
-            line.contains("西武新宿") || (line.contains("新宿線") && !line.contains("都営"))
+            line.contains("半蔵門") || line.contains("副都心") || line.contains("都営新宿")
         ) {
             return 10
         }
 
-        // 11. 8両編成
-        if (line.contains("横浜線") || line.contains("武蔵野") || line.contains("日比谷") ||
-            line.contains("南北線") || line.contains("都営三田") || line.contains("都営浅草") ||
-            line.contains("大江戸") || line.contains("目黒線") || line.contains("京急") ||
-            line.contains("京成") || line.contains("北総")
+        // 12. 7〜8両編成 (JR横浜・武蔵野、メトロ日比谷・南北、都営浅草・三田・大江戸)
+        if (line.contains("日比谷")) return 7
+        if (line.contains("南北線")) {
+            return if (dest in setOf("海老名", "湘南台", "新横浜", "日吉")) 8 else 6
+        }
+        if (line.contains("横浜線") || line.contains("武蔵野") ||
+            line.contains("都営三田") || line.contains("都営浅草") || line.contains("大江戸")
         ) {
-            return if (line.contains("日比谷")) 7 else 8
+            return 8
         }
 
-        // 12. 6両編成
+        // 13. 6両編成
         if (line.contains("南武") && (curSt in setOf("八丁畷", "川崎新町", "小田栄", "浜川崎") || dest in setOf("八丁畷", "川崎新町", "小田栄", "浜川崎") || line.contains("支線"))) {
             return 2
         }
         if (line.contains("南武") || line.contains("銀座線") || line.contains("丸ノ内") ||
-            line.contains("国分寺線") || line.contains("東武アーバン") || line.contains("野田線") ||
             line.contains("つくば") || line.contains("ゆりかもめ")
         ) {
             return 6
         }
 
-        // 13. 5両編成（井の頭線・日暮里舎人ライナー・大井町線・JR水戸線・常磐線水戸以北普通）
-        if (line.contains("水戸線")) return 5
-        if (line.contains("井の頭") || line.contains("日暮里・舎人") || line.contains("大井町")) {
-            return if (line.contains("大井町") && type.contains("急行")) 7 else 5
-        }
+        // 14. 5両編成（日暮里舎人ライナー・JR水戸線・常磐線水戸以北普通）
+        if (line.contains("水戸線") || line.contains("日暮里・舎人")) return 5
 
         // 茨城県・常磐線系統の編成両数解決
         if (type.contains("ひたち") || type.contains("ときわ") || (line.contains("常磐") && type.contains("特急"))) {

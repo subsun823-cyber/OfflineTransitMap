@@ -24,6 +24,23 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-08-gotemba-315-4car-fujisan-6car-and-private-rail-formations",
+            date = "2026/12/08",
+            category = ChangeCategory.UI,
+            title = "御殿場線（315系4両・特急ふじさん6両）および静岡・関東私鉄各線の編成両数・背景車両写真・アイコンを実車準拠へ刷新",
+            summary = "①御殿場線の普通列車を来年の315系投入に合わせて「4両編成」・実写背景写真（jr_central_315.jpg）・専用正面アイコン（jr_central_315.png）・LCDイントロ「315系」表記へ更新し、御殿場線特急ふじさん（小田急60000形MSE）を「6両編成」・実写背景写真（odakyu_mse.jpg）・ロマンスカーアイコンへ修正しました。②静岡＆周辺接続10私鉄（駿豆線3両/踊り子5両・静岡鉄道2両・岳南電車1両・大井川鐵道2両・天竜浜名湖鉄道1両・遠州鉄道2両・富士急行3両・箱根登山電車3/4両・大雄山線3両・伊豆急行3/9両）および身延線（普通2両/ふじかわ3両）の実写背景写真11枚・編成両数・LCDイントロ表記をすべて整備しました。③関東私鉄各線（京王競馬場2両・動物園4両・本線各停8両、東急東横各停8両、西武多摩湖4両、京急大師4両・普通6両、京成金町4両・普通6両、東武特急6両/リバティ3両、小田急江ノ島/多摩各停6両・えのしま6両、メトロ南北6両等）も総点検・統一しました。",
+            modifiedFiles = listOf(
+                "PlatformAndCarResolver.kt",
+                "TrainLcdMonitor.kt",
+                "TrainWatermark.kt",
+                "TrainLcdIntroAnimation.kt",
+                "TrainFrontIconResolver.kt",
+                "assets/train_photos/jr_central_315.jpg (+10枚)",
+                "assets/train_front_icons/jr_central_315.png",
+                "ShizuokaAndPrivateRailCarFormationTest.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-08-shizuoka-rail-12-lines-and-railways-db-expansion",
             date = "2026/12/08",
             category = ChangeCategory.FEATURE,

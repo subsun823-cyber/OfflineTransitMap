@@ -116,25 +116,83 @@ object TrainPhotoResolver {
             if (depLine.contains("サンライズ") || depType.contains("サンライズ") || depType.contains("寝台")) {
                 return "sunrise_285"
             }
+            // 御殿場線 特急ふじさん（小田急60000形 MSE 6両編成）および小田急ロマンスカー
+            if (depLine.contains("ふじさん") || depType.contains("ふじさん") ||
+                (depLine.contains("御殿場") && (depLine.contains("特急") || depType.contains("特急"))) ||
+                depType.contains("ロマンスカー") || depLine.contains("ロマンスカー") ||
+                depType.contains("はこね") || depType.contains("えのしま") ||
+                ((depLine.contains("小田急") || depOp.contains("小田急")) && depType.contains("特急"))
+            ) {
+                return "odakyu_mse"
+            }
+            // JR東海 御殿場線（2027年〜 315系 4両編成）
+            if (depLine.contains("御殿場")) {
+                return "jr_central_315"
+            }
             // 特急踊り子（熱海・三島〜修善寺・伊豆急下田方面）: E257系2000/2500番台
             if (depLine.contains("踊り子") || depType.contains("踊り子") ||
+                (depLine.contains("駿豆") && depType.contains("特急")) ||
+                (depLine.contains("伊豆急") && depType.contains("特急")) ||
                 (depLine == "東海道本線" && depType.contains("特急") && depHead in setOf("修善寺", "東京") && cleanSt in setOf("熱海", "三島", "函南"))
             ) {
                 return "odoriko_e257"
             }
-            // JR伊東線: 伊豆急8000系
-            if (depLine.contains("伊東")) {
+            // 伊豆急行線・JR伊東線: 伊豆急8000系
+            if (depLine.contains("伊東") || depLine.contains("伊豆急")) {
                 return "ito_line"
             }
-            // JR東海 373系（東海道本線 特急ふじかわ・ホームライナー）
+            // 伊豆箱根鉄道 駿豆線: 3000系
+            if (depLine.contains("駿豆")) {
+                return "izuhakone_sunzu"
+            }
+            // 伊豆箱根鉄道 大雄山線: 5000系
+            if (depLine.contains("大雄山")) {
+                return "izuhakone_daiyuzan"
+            }
+            // 静岡鉄道 静岡清水線: A3000形
+            if (depLine.contains("静岡清水") || depLine.contains("静岡鉄道") || depOp.contains("静岡鉄道")) {
+                return "shizutetsu_a3000"
+            }
+            // 岳南電車 岳南線: 7000形
+            if (depLine.contains("岳南") || depOp.contains("岳南")) {
+                return "gakunan_7000"
+            }
+            // 大井川鐵道 大井川本線: 16000系/21000系
+            if (depLine.contains("大井川") || depOp.contains("大井川")) {
+                return "oigawa_railway"
+            }
+            // 天竜浜名湖鉄道: TH2100形
+            if (depLine.contains("天竜浜名湖") || depOp.contains("天竜浜名湖")) {
+                return "tenhama_th2100"
+            }
+            // 遠州鉄道: 2000形
+            if (depLine.contains("遠州鉄道") || depOp.contains("遠州鉄道")) {
+                return "entetsu_2000"
+            }
+            // 富士急行線: 特急富士回遊はE353系、普通等は富士急6000系
+            if (depLine.contains("富士急") || depOp.contains("富士急")) {
+                return if (depType.contains("特急") || depLine.contains("特急") || depType.contains("富士回遊")) {
+                    "chuo_e353"
+                } else {
+                    "fujikyu_6000"
+                }
+            }
+            // 小田急箱根（箱根登山電車）: 3000形アレグラ
+            if (depLine.contains("箱根登山") || depOp.contains("小田急箱根") || depOp.contains("箱根登山")) {
+                return "hakone_tozan"
+            }
+            // JR東海 373系（東海道本線・身延線 特急ふじかわ・ホームライナー）
             if (depLine.contains("ホームライナー") || depType.contains("ホームライナー") ||
                 depLine.contains("ふじかわ") || depType.contains("ふじかわ") ||
+                (depLine.contains("身延") && depType.contains("特急")) ||
                 (depLine == "東海道本線" && depType.contains("特急"))
             ) {
                 return "jr_central_373"
             }
-            // JR東海 313系（東海道本線 熱海〜豊橋）
-            if (depLine == "東海道本線" || (depLine.contains("東海道") && (depOp.contains("JR東海") || depOp.contains("東海") || cleanSt in JR_CENTRAL_TOKAIDO_STATIONS))) {
+            // JR東海 313系（身延線普通・東海道本線 熱海〜豊橋）
+            if (depLine.contains("身延") || depLine == "東海道本線" ||
+                (depLine.contains("東海道") && (depOp.contains("JR東海") || depOp.contains("東海") || cleanSt in JR_CENTRAL_TOKAIDO_STATIONS))
+            ) {
                 return "jr_central_313"
             }
             if ((depLine.contains("中央") && depLine.contains("特急")) ||
@@ -343,17 +401,52 @@ object TrainPhotoResolver {
             // 寝台特急サンライズ出雲・瀬戸: 285系
             lineLower.contains("サンライズ") || lineLower.contains("寝台") -> "sunrise_285"
 
+            // 御殿場線 特急ふじさん（小田急60000形 MSE 6両編成）
+            lineLower.contains("ふじさん") ||
+                    (lineLower.contains("御殿場") && lineLower.contains("特急")) -> "odakyu_mse"
+
+            // JR東海 御殿場線（2027年〜 315系 4両編成）
+            lineLower.contains("御殿場") -> "jr_central_315"
+
             // 特急踊り子: E257系2000番台
             lineLower.contains("踊り子") -> "odoriko_e257"
 
-            // JR伊東線: 伊豆急8000系
-            lineLower.contains("伊東") || cleanSt in ITO_LINE_STATIONS -> "ito_line"
+            // 伊豆急行線・JR伊東線: 伊豆急8000系
+            lineLower.contains("伊東") || lineLower.contains("伊豆急") || cleanSt in ITO_LINE_STATIONS -> "ito_line"
+
+            // 伊豆箱根鉄道 駿豆線: 3000系
+            lineLower.contains("駿豆") -> "izuhakone_sunzu"
+
+            // 伊豆箱根鉄道 大雄山線: 5000系
+            lineLower.contains("大雄山") -> "izuhakone_daiyuzan"
+
+            // 静岡鉄道 静岡清水線: A3000形
+            lineLower.contains("静岡清水") || lineLower.contains("静岡鉄道") -> "shizutetsu_a3000"
+
+            // 岳南電車 岳南線: 7000形
+            lineLower.contains("岳南") -> "gakunan_7000"
+
+            // 大井川鐵道 大井川本線: 16000系/21000系
+            lineLower.contains("大井川") -> "oigawa_railway"
+
+            // 天竜浜名湖鉄道: TH2100形
+            lineLower.contains("天竜浜名湖") -> "tenhama_th2100"
+
+            // 遠州鉄道: 2000形
+            lineLower.contains("遠州鉄道") -> "entetsu_2000"
+
+            // 富士急行線: 6000系（特急はE353系）
+            lineLower.contains("富士急") && lineLower.contains("特急") -> "chuo_e353"
+            lineLower.contains("富士急") -> "fujikyu_6000"
+
+            // 小田急箱根（箱根登山電車）: 3000形アレグラ
+            lineLower.contains("箱根登山") -> "hakone_tozan"
 
             // JR東海 373系: 特急ふじかわ・ホームライナー
             lineLower.contains("ホームライナー") || lineLower.contains("ふじかわ") -> "jr_central_373"
 
-            // JR東海 313系: 東海道本線（熱海〜豊橋）
-            lineLower == "東海道本線" ||
+            // JR東海 313系: 身延線普通・東海道本線（熱海〜豊橋）
+            lineLower.contains("身延") || lineLower == "東海道本線" ||
                     (lineLower.contains("東海道") && (
                             cleanSt in JR_CENTRAL_TOKAIDO_STATIONS ||
                                     departures.any { it.operatorLabel.contains("JR東海") && (selectedLine == null || it.lineName == selectedLine) }

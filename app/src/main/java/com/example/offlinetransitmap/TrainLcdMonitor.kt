@@ -13531,10 +13531,21 @@ fun resolveRealisticCarCount(trainLeg: RouteLeg): Int {
 
     // 1. 特急列車・寝台特急・ホームライナー
     if (line.contains("サンライズ") || type.contains("サンライズ")) return 14
+    // 御殿場線 特急ふじさん（小田急60000形 MSE 6両編成）
+    if (line.contains("ふじさん") || type.contains("ふじさん") ||
+        (line.contains("御殿場") && (line.contains("特急") || type.contains("特急")))
+    ) {
+        return 6
+    }
     if (line.contains("ホームライナー") || type.contains("ホームライナー") ||
-        line.contains("ふじかわ") || type.contains("ふじかわ")
+        line.contains("ふじかわ") || type.contains("ふじかわ") ||
+        (line.contains("身延") && (line.contains("特急") || type.contains("特急")))
     ) {
         return 3
+    }
+    if (line.contains("サフィール") || type.contains("サフィール")) return 8
+    if (line.contains("踊り子") || type.contains("踊り子")) {
+        return if (line.contains("駿豆") || allStops.contains("修善寺")) 5 else 9
     }
     if (line.contains("富士回遊") || type.contains("富士回遊")) return 3
     if (line.contains("あずさ") || line.contains("かいじ") || type.contains("あずさ") || type.contains("かいじ") ||
@@ -13547,7 +13558,12 @@ fun resolveRealisticCarCount(trainLeg: RouteLeg): Int {
     ) {
         return 10
     }
-    if (line.contains("ロマンスカー") || type.contains("ロマンスカー")) return 10
+    if (line.contains("ロマンスカー") || type.contains("ロマンスカー") ||
+        type.contains("えのしま") || type.contains("はこね") ||
+        ((line.contains("小田急") || trainLeg.operatorLabel.contains("小田急")) && type.contains("特急"))
+    ) {
+        return if (type.contains("えのしま") || type.contains("ふじさん")) 6 else 7
+    }
     if (line.contains("京王ライナー") || type.contains("京王ライナー")) return 10
 
     // 1.2. 茨城県内各路線（つくばエクスプレス・水戸線・水郡線・常総線・竜ヶ崎線・大洗鹿島線・湊線・鹿島線・常磐線）
@@ -13639,12 +13655,26 @@ fun resolveRealisticCarCount(trainLeg: RouteLeg): Int {
     // 7. 山手線
     if (line.contains("山手")) return 11
 
-    // 7.5. JR東海 在来線（東海道本線 熱海〜静岡〜浜松〜豊橋・御殿場線・身延線・飯田線）
-    // JR東日本（15両）より先に判定し、静岡地区313系の実車準拠両数（通常3両・朝夕ラッシュ6両）を返す
+    // 7.5. JR東海 在来線（御殿場線 315系4両 / 身延線 313系2両 / 東海道本線 静岡地区3両・ラッシュ6両）および静岡・伊豆・箱根各私鉄
+    if (line.contains("御殿場")) return 4
+    if (line.contains("身延")) return 2
+    if (line.contains("飯田線")) return 3
+    if (line.contains("伊豆急")) return if (type.contains("特急")) 9 else 3
+    if (line.contains("駿豆")) return if (type.contains("特急")) 5 else 3
+    if (line.contains("大雄山")) return 3
+    if (line.contains("静岡清水") || line.contains("静岡鉄道") || trainLeg.operatorLabel.contains("静岡鉄道")) return 2
+    if (line.contains("岳南") || trainLeg.operatorLabel.contains("岳南")) return 1
+    if (line.contains("大井川") || trainLeg.operatorLabel.contains("大井川")) return 2
+    if (line.contains("天竜浜名湖") || trainLeg.operatorLabel.contains("天竜浜名湖")) return 1
+    if (line.contains("遠州鉄道") || trainLeg.operatorLabel.contains("遠州鉄道")) return 2
+    if (line.contains("富士急") || trainLeg.operatorLabel.contains("富士急")) return 3
+    if (line.contains("箱根登山") || trainLeg.operatorLabel.contains("小田急箱根") || trainLeg.operatorLabel.contains("箱根登山")) {
+        val mountainStops = setOf("塔ノ沢", "大平台", "宮ノ下", "小涌谷", "彫刻の森", "強羅")
+        return if (allStops.any { it in mountainStops }) 3 else 4
+    }
     val isJrCentralTokaido = trainLeg.operatorLabel.contains("JR東海") ||
         line.contains("JR東海") ||
         (line.contains("東海道") && allStops.any { st -> st != "熱海" && stationNumberExactMap["CA"]?.containsKey(st) == true })
-    if (line.contains("御殿場") || line.contains("身延") || line.contains("飯田線")) return 3
     if (isJrCentralTokaido) {
         val depMin = trainLeg.depTime?.let { it.hour * 60 + it.minute }
         val isRushHour = depMin != null && (depMin in (7 * 60)..(9 * 60) || depMin in (17 * 60)..(19 * 60 + 30))
@@ -13665,23 +13695,82 @@ fun resolveRealisticCarCount(trainLeg: RouteLeg): Int {
         return 10
     }
 
-    // 10. 私鉄・その他JR線
+    // 10. 私鉄各線の実車準拠両数
+    if (line.contains("競馬場線") || allStops.contains("府中競馬正門前")) return 2
+    if (line.contains("動物園線") || (allStops.contains("多摩動物公園") && !line.contains("モノレール"))) return 4
+    if (line.contains("井の頭")) return 5
+    if (line.contains("世田谷") || line.contains("こどもの国") || line.contains("亀戸線") ||
+        line.contains("小泉線") || line.contains("桐生線") ||
+        (line.contains("大師線") && !line.contains("京急"))
+    ) return 2
+    if (line.contains("池上") || line.contains("東急多摩川") || line.contains("佐野線")) return 3
+    if (line.contains("大井町")) return if (type.contains("急行")) 7 else 5
+    if (line.contains("目黒線") || line.contains("東急新横浜")) return 8
+    if (line.contains("東横") || line.contains("みなとみらい")) {
+        return if (type.contains("各停") || type.contains("各駅") || type == "普通") 8 else 10
+    }
+    if (line.contains("田園都市")) return 10
+    if (line.contains("京急") || trainLeg.operatorLabel.contains("京急")) {
+        return when {
+            line.contains("大師") -> 4
+            type.contains("普通") || type.contains("各停") -> 6
+            else -> 8
+        }
+    }
+    if (line.contains("京成") || trainLeg.operatorLabel.contains("京成") || line.contains("北総")) {
+        return when {
+            line.contains("金町") -> 4
+            line.contains("千葉線") || line.contains("千原線") -> 6
+            !line.contains("北総") && (type.contains("普通") || type.contains("各停")) -> 6
+            else -> 8
+        }
+    }
+    if (line.contains("相鉄") || trainLeg.operatorLabel.contains("相鉄")) {
+        return if (head.contains("目黒") || head.contains("浦和美園") || head.contains("西高島平")) 8 else 10
+    }
     if (line.contains("野田") || line.contains("アーバンパーク")) return 6
-    if (line.contains("御殿場") || line.contains("身延")) return 3
-    if (line.contains("富士急")) return 3
+    if (line.contains("越生") || line.contains("宇都宮") && line.contains("東武") || line.contains("鬼怒川")) return 4
     if (line.contains("多摩都市モノレール") || line.contains("モノレール")) return 4
-    if (line.contains("西武多摩川")) return 4
-    if (line.contains("西武多摩湖") || line.contains("西武国分寺")) return 6
-    if (line.contains("西武") || line.contains("東急") || line.contains("東武")) {
-        return if (type.contains("各停") || type.contains("普通")) 8 else 10
+    if (line.contains("西武多摩川") || line.contains("西武多摩湖") || line.contains("多摩湖") ||
+        line.contains("狭山線") || line.contains("西武園") || line.contains("山口線") || line.contains("レオライナー")
+    ) return 4
+    if (line.contains("西武国分寺") || line.contains("国分寺線")) return 6
+    if (line.contains("秩父")) {
+        return when {
+            type.contains("S-TRAIN") -> 10
+            type.contains("特急") || type.contains("ラビュー") || type.contains("急行") -> 8
+            else -> 4
+        }
     }
-    if (line.contains("京王")) {
-        // 京王線は特急・準特・急行・都営直通が10両、一部各停が8両（基本10両）
-        return 10
+    if (line.contains("西武") || trainLeg.operatorLabel.contains("西武")) {
+        return if (type.contains("特急") || type.contains("ラビュー") || type.contains("各停") || type.contains("各駅") || type == "普通") 8 else 10
     }
-    if (line.contains("小田急")) {
-        return if (type.contains("各駅停車") || type.contains("各停")) 8 else 10
+    if (line.contains("東武") || trainLeg.operatorLabel.contains("東武") || line.contains("スカイツリー") || line.contains("伊勢崎") || line.contains("東上")) {
+        return when {
+            type.contains("リバティ") -> 3
+            type.contains("特急") || type.contains("スペーシア") || type.contains("りょうもう") -> 6
+            line.contains("東上") -> if (allStops.any { it in setOf("東武竹沢", "男衾", "鉢形", "玉淀", "寄居") }) 4 else 10
+            type.contains("急行") || type.contains("準急") -> 10
+            else -> 6
+        }
     }
+    if (line.contains("京王") || trainLeg.operatorLabel.contains("京王") || line.contains("高尾線") || line.contains("相模原線")) {
+        return if ((type.contains("各停") || type.contains("各駅") || type == "普通") && !head.contains("本八幡")) 8 else 10
+    }
+    if (line.contains("小田急") || trainLeg.operatorLabel.contains("小田急") || line.contains("小田原線") || line.contains("江ノ島線") || line.contains("多摩線")) {
+        return when {
+            type.contains("急行") || type.contains("準急") -> 10
+            line.contains("江ノ島") || line.contains("多摩線") -> 6
+            else -> 8
+        }
+    }
+    if (line.contains("銀座線") || line.contains("丸ノ内")) return 6
+    if (line.contains("日比谷")) return 7
+    if (line.contains("南北線")) return if (head.contains("海老名") || head.contains("湘南台") || head.contains("日吉")) 8 else 6
+    if (line.contains("東西線") || line.contains("千代田") || line.contains("有楽町") || line.contains("半蔵門") || line.contains("副都心") || line.contains("都営新宿")) return 10
+    if (line.contains("都営浅草") || line.contains("都営三田") || line.contains("大江戸")) return 8
+    if (line.contains("荒川") || line.contains("都電") || line.contains("さくらトラム")) return 1
+    if (line.contains("舎人")) return 5
 
     // 11. 中央本線・中央線快速（東京〜高尾〜大月〜甲府）
     val chuoWestOfTakao = setOf(

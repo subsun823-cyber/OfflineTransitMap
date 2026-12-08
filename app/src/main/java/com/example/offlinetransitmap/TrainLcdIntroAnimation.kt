@@ -100,6 +100,21 @@ fun resolveTrainSideViewSpec(
     val isKeio = op.contains("京王") || ln.contains("京王") || ln.contains("高尾線") || ln.contains("井の頭")
     val isTokyu = op.contains("東急") || ln.contains("東急") || ln.contains("東横") || ln.contains("田園都市")
     val isTobu = op.contains("東武") || ln.contains("東武") || ln.contains("東上") || ln.contains("スカイツリー")
+    val isGotembaLtdExp = ln.contains("ふじさん") || trainType.contains("ふじさん") ||
+        (ln.contains("御殿場") && (ln.contains("特急") || trainType.contains("特急")))
+    val isGotemba315 = ln.contains("御殿場") && !isGotembaLtdExp
+    val isMinobuLtdExp = ln.contains("ふじかわ") || trainType.contains("ふじかわ") ||
+        (ln.contains("身延") && (ln.contains("特急") || trainType.contains("特急")))
+    val isShizutetsu = op.contains("静岡鉄道") || ln.contains("静岡清水") || ln.contains("静岡鉄道")
+    val isEntetsu = op.contains("遠州鉄道") || ln.contains("遠州鉄道")
+    val isSunzu = ln.contains("駿豆")
+    val isDaiyuzan = ln.contains("大雄山")
+    val isIzukyu = ln.contains("伊豆急") || op.contains("伊豆急")
+    val isFujikyu = ln.contains("富士急") || op.contains("富士急")
+    val isHakone = ln.contains("箱根登山") || op.contains("小田急箱根") || op.contains("箱根登山")
+    val isTenhama = ln.contains("天竜浜名湖") || op.contains("天竜浜名湖")
+    val isGakunan = ln.contains("岳南") || op.contains("岳南")
+    val isOigawa = ln.contains("大井川") || op.contains("大井川")
     val isJrCentral = op.contains("東海") || (ln.contains("東海道") && op.contains("東海")) || ln.contains("身延") || ln.contains("御殿場")
 
     return when {
@@ -329,6 +344,248 @@ fun resolveTrainSideViewSpec(
             hasSemiAutoDoorButtons = false,
             isWideBodyBevel = false,
             interiorSeatColor = Color(0xFF1D4ED8),
+            accentLedColor = typeCol,
+            ledTypeText = typeJp,
+            ledDestText = cleanDest
+        )
+        // 御殿場線 特急ふじさん（小田急60000形 MSE 6両編成）
+        isGotembaLtdExp -> TrainSideViewSpec(
+            seriesLabel = "60000形 MSE",
+            carNumberLabel = "クハ60551",
+            operatorBadge = "OH",
+            isE233Style = false,
+            bodyTopColor = Color(0xFF4A90C8),
+            bodyMidColor = Color(0xFF2B6CB0),
+            bodyBottomColor = Color(0xFF1E4E8C),
+            cabFaceColor = Color(0xFF2B6CB0),
+            mainBandColor = Color(0xFFEA580C),
+            subBandColor = Color(0xFFF8FAFC),
+            roofStripeColor = Color(0xFFEA580C),
+            frontBandFullWidth = true,
+            doorBandContinuous = false,
+            hasTopTwinHeadlights = true,
+            hasSemiAutoDoorButtons = false,
+            isWideBodyBevel = true,
+            interiorSeatColor = Color(0xFFEA580C),
+            accentLedColor = typeCol,
+            ledTypeText = typeJp,
+            ledDestText = cleanDest
+        )
+        // JR東海 御殿場線 315系（4両編成）
+        isGotemba315 -> TrainSideViewSpec(
+            seriesLabel = "315系",
+            carNumberLabel = "クハ315-3001",
+            operatorBadge = "JR",
+            isE233Style = false,
+            bodyTopColor = Color(0xFFE6EBF2),
+            bodyMidColor = Color(0xFFD0D9E4),
+            bodyBottomColor = Color(0xFFB0BCCB),
+            cabFaceColor = Color(0xFF1E2430),
+            mainBandColor = Color(0xFFF5761A),
+            subBandColor = Color(0xFFFFFFFF),
+            roofStripeColor = Color(0xFFF5761A),
+            frontBandFullWidth = true,
+            doorBandContinuous = true,
+            hasTopTwinHeadlights = false,
+            hasSemiAutoDoorButtons = true,
+            isWideBodyBevel = false,
+            interiorSeatColor = Color(0xFF1D4ED8),
+            accentLedColor = typeCol,
+            ledTypeText = typeJp,
+            ledDestText = cleanDest
+        )
+        // JR東海 373系（身延線 特急ふじかわ）
+        isMinobuLtdExp -> TrainSideViewSpec(
+            seriesLabel = "373系",
+            carNumberLabel = "クハ372-1",
+            operatorBadge = "JR",
+            isE233Style = false,
+            bodyTopColor = Color(0xFFF1F5F9),
+            bodyMidColor = Color(0xFFDCE4EE),
+            bodyBottomColor = Color(0xFFB8C4D4),
+            cabFaceColor = Color(0xFFF8FAFC),
+            mainBandColor = Color(0xFFF5761A),
+            subBandColor = Color(0xFF64748B),
+            roofStripeColor = Color(0xFFF5761A),
+            frontBandFullWidth = true,
+            doorBandContinuous = true,
+            hasTopTwinHeadlights = true,
+            hasSemiAutoDoorButtons = false,
+            isWideBodyBevel = false,
+            interiorSeatColor = Color(0xFF991B1B),
+            accentLedColor = typeCol,
+            ledTypeText = typeJp,
+            ledDestText = cleanDest
+        )
+        // 静岡鉄道 A3000形
+        isShizutetsu -> TrainSideViewSpec(
+            seriesLabel = "A3000形",
+            carNumberLabel = "クモハA3001",
+            operatorBadge = "S",
+            isE233Style = false,
+            bodyTopColor = Color(0xFFE5EAF0),
+            bodyMidColor = Color(0xFFCFD8E2),
+            bodyBottomColor = Color(0xFFAEB8C5),
+            cabFaceColor = Color(0xFF2563EB),
+            mainBandColor = Color(0xFF2563EB),
+            subBandColor = Color(0xFFF8FAFC),
+            roofStripeColor = Color(0xFF2563EB),
+            frontBandFullWidth = true,
+            doorBandContinuous = false,
+            hasTopTwinHeadlights = false,
+            hasSemiAutoDoorButtons = false,
+            isWideBodyBevel = false,
+            interiorSeatColor = Color(0xFF1D4ED8),
+            accentLedColor = typeCol,
+            ledTypeText = typeJp,
+            ledDestText = cleanDest
+        )
+        // 遠州鉄道 2000形（赤電）
+        isEntetsu -> TrainSideViewSpec(
+            seriesLabel = "2000形",
+            carNumberLabel = "モハ2001",
+            operatorBadge = "ET",
+            isE233Style = false,
+            bodyTopColor = Color(0xFFEF4444),
+            bodyMidColor = Color(0xFFDC2626),
+            bodyBottomColor = Color(0xFFB91C1C),
+            cabFaceColor = Color(0xFFDC2626),
+            mainBandColor = Color(0xFFFFFFFF),
+            subBandColor = Color(0xFF991B1B),
+            roofStripeColor = Color(0xFFDC2626),
+            frontBandFullWidth = true,
+            doorBandContinuous = false,
+            hasTopTwinHeadlights = true,
+            hasSemiAutoDoorButtons = false,
+            isWideBodyBevel = false,
+            interiorSeatColor = Color(0xFF991B1B),
+            accentLedColor = typeCol,
+            ledTypeText = typeJp,
+            ledDestText = cleanDest
+        )
+        // 伊豆箱根鉄道 駿豆線3000系 / 大雄山線5000系
+        isSunzu || isDaiyuzan -> TrainSideViewSpec(
+            seriesLabel = if (isSunzu) "3000系" else "5000系",
+            carNumberLabel = if (isSunzu) "クハ3501" else "クハ5501",
+            operatorBadge = if (isSunzu) "IS" else "ID",
+            isE233Style = false,
+            bodyTopColor = Color(0xFFE5EAF0),
+            bodyMidColor = Color(0xFFCFD8E2),
+            bodyBottomColor = Color(0xFFAEB8C5),
+            cabFaceColor = Color(0xFF1D4ED8),
+            mainBandColor = Color(0xFF1D4ED8),
+            subBandColor = Color(0xFFFFFFFF),
+            roofStripeColor = Color(0xFF1D4ED8),
+            frontBandFullWidth = true,
+            doorBandContinuous = false,
+            hasTopTwinHeadlights = false,
+            hasSemiAutoDoorButtons = false,
+            isWideBodyBevel = false,
+            interiorSeatColor = Color(0xFF1E40AF),
+            accentLedColor = typeCol,
+            ledTypeText = typeJp,
+            ledDestText = cleanDest
+        )
+        // 伊豆急行 8000系
+        isIzukyu -> TrainSideViewSpec(
+            seriesLabel = "8000系",
+            carNumberLabel = "クハ8001",
+            operatorBadge = "IZ",
+            isE233Style = false,
+            bodyTopColor = Color(0xFFE5EAF0),
+            bodyMidColor = Color(0xFFCFD8E2),
+            bodyBottomColor = Color(0xFFAEB8C5),
+            cabFaceColor = Color(0xFF0284C7),
+            mainBandColor = Color(0xFF0284C7),
+            subBandColor = Color(0xFF38BDF8),
+            roofStripeColor = Color(0xFF0284C7),
+            frontBandFullWidth = true,
+            doorBandContinuous = false,
+            hasTopTwinHeadlights = true,
+            hasSemiAutoDoorButtons = false,
+            isWideBodyBevel = false,
+            interiorSeatColor = Color(0xFF0369A1),
+            accentLedColor = typeCol,
+            ledTypeText = typeJp,
+            ledDestText = cleanDest
+        )
+        // 富士急行 6000系
+        isFujikyu -> TrainSideViewSpec(
+            seriesLabel = "6000系",
+            carNumberLabel = "クモハ6001",
+            operatorBadge = "FJ",
+            isE233Style = false,
+            bodyTopColor = Color(0xFFE5EAF0),
+            bodyMidColor = Color(0xFFCFD8E2),
+            bodyBottomColor = Color(0xFFAEB8C5),
+            cabFaceColor = Color(0xFF0284C7),
+            mainBandColor = Color(0xFF0284C7),
+            subBandColor = Color(0xFFFACC15),
+            roofStripeColor = Color(0xFF0284C7),
+            frontBandFullWidth = true,
+            doorBandContinuous = false,
+            hasTopTwinHeadlights = false,
+            hasSemiAutoDoorButtons = true,
+            isWideBodyBevel = false,
+            interiorSeatColor = Color(0xFF0369A1),
+            accentLedColor = typeCol,
+            ledTypeText = typeJp,
+            ledDestText = cleanDest
+        )
+        // 箱根登山電車 3000形アレグラ
+        isHakone -> TrainSideViewSpec(
+            seriesLabel = "3000形 アレグラ",
+            carNumberLabel = "モハ3001",
+            operatorBadge = "OH",
+            isE233Style = false,
+            bodyTopColor = Color(0xFFE11D48),
+            bodyMidColor = Color(0xFFBE123C),
+            bodyBottomColor = Color(0xFF9F1239),
+            cabFaceColor = Color(0xFFBE123C),
+            mainBandColor = Color(0xFFD4AF37),
+            subBandColor = Color(0xFFFFFFFF),
+            roofStripeColor = Color(0xFFE11D48),
+            frontBandFullWidth = true,
+            doorBandContinuous = false,
+            hasTopTwinHeadlights = false,
+            hasSemiAutoDoorButtons = false,
+            isWideBodyBevel = false,
+            interiorSeatColor = Color(0xFF9F1239),
+            accentLedColor = typeCol,
+            ledTypeText = typeJp,
+            ledDestText = cleanDest
+        )
+        // 天竜浜名湖鉄道 TH2100形 / 岳南電車 7000形 / 大井川鐵道 16000系
+        isTenhama || isGakunan || isOigawa -> TrainSideViewSpec(
+            seriesLabel = when {
+                isTenhama -> "TH2100形"
+                isGakunan -> "7000形"
+                else -> "16000系"
+            },
+            carNumberLabel = when {
+                isTenhama -> "TH2101"
+                isGakunan -> "モハ7001"
+                else -> "モハ16001"
+            },
+            operatorBadge = when {
+                isTenhama -> "TH"
+                isGakunan -> "GD"
+                else -> "OR"
+            },
+            isE233Style = false,
+            bodyTopColor = Color(0xFFF1F5F9),
+            bodyMidColor = Color(0xFFE2E8F0),
+            bodyBottomColor = Color(0xFFCBD5E1),
+            cabFaceColor = lineColor,
+            mainBandColor = lineColor,
+            subBandColor = Color(0xFFF59E0B),
+            roofStripeColor = lineColor,
+            frontBandFullWidth = true,
+            doorBandContinuous = false,
+            hasTopTwinHeadlights = true,
+            hasSemiAutoDoorButtons = false,
+            isWideBodyBevel = false,
+            interiorSeatColor = lineColor,
             accentLedColor = typeCol,
             ledTypeText = typeJp,
             ledDestText = cleanDest

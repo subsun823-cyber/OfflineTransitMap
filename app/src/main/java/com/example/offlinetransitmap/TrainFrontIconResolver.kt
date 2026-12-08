@@ -76,7 +76,7 @@ object TrainFrontIconResolver {
     val ALL_ICON_KEYS: Set<String> = setOf(
         "yamanote", "chuo_rapid", "chuo_main_211", "chuo_e353", "chuo_sobu_local",
         "sobu_yokosuka_rapid", "keihin_tohoku", "shonan_tokaido", "saikyo_kawagoe",
-        "jr_central_313", "jr_central_373", "sunrise_285",
+        "jr_central_313", "jr_central_315", "jr_central_373", "sunrise_285",
         "yokohama", "nambu", "musashino", "keiyo", "hachiko_south", "hachiko_north",
         "sagami", "tsurumi", "boso_209", "boso_e131", "joban_e531", "joban_rapid_e231",
         "joban_local_e233", "joban_e657", "suigun_e130", "nikko_e131", "ryomo_211",
@@ -144,11 +144,18 @@ object TrainFrontIconResolver {
         }
         if (lineLower.contains("ホームライナー") || typeLower.contains("ホームライナー") ||
             lineLower.contains("ふじかわ") || typeLower.contains("ふじかわ") ||
+            (lineLower.contains("身延") && (lineLower.contains("特急") || typeLower.contains("特急"))) ||
             lineLower.contains("伊那路") || typeLower.contains("伊那路")
         ) {
             return "jr_central_373"
         }
+        if (lineLower.contains("ふじさん") || typeLower.contains("ふじさん") ||
+            (lineLower.contains("御殿場") && (lineLower.contains("特急") || typeLower.contains("特急")))
+        ) {
+            return "odakyu_romancecar"
+        }
         if ((lineLower.contains("中央") && (lineLower.contains("特急") || typeLower.contains("特急"))) ||
+            (lineLower.contains("富士急") && (lineLower.contains("特急") || typeLower.contains("特急"))) ||
             typeLower.contains("あずさ") || typeLower.contains("かいじ") || typeLower.contains("富士回遊") ||
             lineLower.contains("あずさ") || lineLower.contains("かいじ") || lineLower.contains("富士回遊")
         ) {
@@ -312,10 +319,15 @@ object TrainFrontIconResolver {
             return if (isNorth) "hachiko_north" else "hachiko_south"
         }
 
-        // JR東海 在来線（東海道本線 熱海〜豊橋・御殿場線・身延線・飯田線：313系）
+        // JR東海 御殿場線（2027年〜 315系 4両編成）
+        if (lineLower.contains("御殿場")) {
+            return "jr_central_315"
+        }
+
+        // JR東海 在来線（東海道本線 熱海〜豊橋・身延線・飯田線：313系）
         val isJrCentralByStation = allStations.any { it in JR_CENTRAL_TOKAIDO_ONLY_STATIONS }
         if (opLower.contains("jr東海") || lineLower.contains("jr東海") ||
-            lineLower.contains("御殿場") || lineLower.contains("身延") || lineLower.contains("飯田線") ||
+            lineLower.contains("身延") || lineLower.contains("飯田線") ||
             (lineLower.contains("東海道") && isJrCentralByStation)
         ) {
             return "jr_central_313"
