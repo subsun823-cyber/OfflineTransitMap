@@ -1441,9 +1441,10 @@ fun MapLibreMapView(
         }
     }
 
-    // ナビ中: 単一の60fps(withFrameNanos)ループでカメラ・VSYNC同期カスタム青丸パック・残りルート線を滑らかに駆動
+    // ナビ中: 単一の60fps(withFrameNanos)ループでカメラ・VSYNC同期カスタムパック・残りルート線を滑らかに駆動
+    // ※ isTrainNav は内部で currentIsTrainNav を毎フレーム参照するためキーに含めない（徒歩⇄電車切替時のループ再起動・アイコン消失を防止）
     var wasFollowing by remember { mutableStateOf(false) }
-    LaunchedEffect(followMode, isTrainNav, mapState, loadedStyle, locationGranted) {
+    LaunchedEffect(followMode, mapState, loadedStyle, locationGranted) {
         val map = mapState ?: return@LaunchedEffect
         val style = loadedStyle ?: return@LaunchedEffect
         val lc = map.locationComponent
@@ -2049,23 +2050,49 @@ private fun SmoothNavPuckOverlay(
 ) {
     val context = LocalContext.current
     val itin = NavigationState.itinerary
-    val activeTransitLeg = remember(itin) {
+    val guidance = NavigationState.guidance
+    val activeTransitLeg = remember(itin, guidance?.title, guidance?.subtitle, guidance?.kind) {
         val legs = itin?.legs ?: emptyList()
+        val transitLegs = legs.filter { !it.isWalk && it.lineName != "自転車" }
+        val gTitle = guidance?.title.orEmpty()
+        val gSub = guidance?.subtitle.orEmpty()
+        val gCombined = "$gTitle $gSub"
+        val matchedByGuidance = if (gCombined.isNotBlank()) {
+            transitLegs.firstOrNull { leg ->
+                leg.lineName.isNotBlank() && gCombined.contains(leg.lineName)
+            } ?: transitLegs.firstOrNull { leg ->
+                (leg.fromName.isNotBlank() && gCombined.contains(leg.fromName)) ||
+                    (leg.toName.isNotBlank() && gCombined.contains(leg.toName))
+            }
+        } else null
         val now = LocalDateTime.now()
-        legs.firstOrNull { leg ->
-            !leg.isWalk && leg.lineName != "自転車" &&
-                (leg.arrTime == null || now.isBefore(leg.arrTime.plusMinutes(2)))
-        } ?: legs.firstOrNull { !it.isWalk && it.lineName != "自転車" }
+        matchedByGuidance
+            ?: transitLegs.firstOrNull { leg ->
+                leg.arrTime == null || now.isBefore(leg.arrTime.plusMinutes(2))
+            }
+            ?: transitLegs.firstOrNull()
     }
+    // 電車・バス乗車中または駅待機中（初回フレームの isTrainNav 未反映時でも NavigationState.guidance から即時判定）
+    val showTrainPuck = isTrainNav ||
+        guidance?.kind == GuidanceKind.RIDE ||
+        (guidance?.kind == GuidanceKind.WAIT && activeTransitLeg != null)
     val trainFrontIconKey = remember(
+        showTrainPuck,
         activeTransitLeg?.lineName,
         activeTransitLeg?.operatorLabel,
         activeTransitLeg?.trainType,
         activeTransitLeg?.headsign,
         activeTransitLeg?.fromName,
-        activeTransitLeg?.toName
+        activeTransitLeg?.toName,
+        activeTransitLeg?.intermediateStops
     ) {
-        if (isTrainNav) TrainFrontIconResolver.resolveIconKey(activeTransitLeg) else null
+        if (!showTrainPuck || activeTransitLeg == null) {
+            null
+        } else if (isBusTransitLeg(activeTransitLeg)) {
+            TrainFrontIconResolver.resolveBusIconKey("", "${activeTransitLeg.operatorLabel} ${activeTransitLeg.lineName}")
+        } else {
+            TrainFrontIconResolver.resolveIconKey(activeTransitLeg)
+        }
     }
     val trainFrontImage = remember(trainFrontIconKey) {
         trainFrontIconKey?.let { key ->
@@ -2105,7 +2132,7 @@ private fun SmoothNavPuckOverlay(
 
         val pulseScale = 0.85f + 0.35f * sin(pulsePhase * Math.PI.toFloat())
 
-        if (isTrainNav) {
+        if (showTrainPuck) {
             // 1. 外側の路線カラーパルスリング（呼吸するような滑らかな波紋）
             val baseHaloRadius = 24.dp.toPx()
             drawCircle(
@@ -2546,11 +2573,30 @@ private class SmoothMapNavTracker {
             0.0
         }
 
+        // 静止中の屋内GPSジッター（2〜10mの揺らぎ）で勝手に前進・速度推定されないよう厳密に静止判定
+        val isStationaryJitter = isInitialized && (
+            (hasSpeed && speedMps < 0.45 && movedMeters < 12.0) ||
+                (!hasSpeed && movedMeters < 6.0)
+            )
+        if (isStationaryJitter) {
+            currentSpeedMps = 0.0
+            smoothVelMps = 0.0
+            velLatPerSec = 0.0
+            velLonPerSec = 0.0
+            smoothFreeVelLat = 0.0
+            smoothFreeVelLon = 0.0
+            lastFixLat = lat
+            lastFixLon = lon
+            lastFixTimeMs = nowMs
+            return
+        }
+
         val effectiveFixSpeed = when {
-            hasSpeed && speedMps >= 0.4 && measuredSpeed >= 0.4 ->
+            hasSpeed && speedMps < 0.45 -> 0.0
+            hasSpeed && speedMps >= 0.45 && measuredSpeed >= 0.4 ->
                 (speedMps * 0.50 + measuredSpeed * 0.50)
-            hasSpeed && speedMps >= 0.4 -> speedMps
-            measuredSpeed >= 0.25 -> measuredSpeed
+            hasSpeed && speedMps >= 0.45 -> speedMps
+            measuredSpeed >= 0.5 -> measuredSpeed
             else -> 0.0
         }
 
@@ -2573,16 +2619,12 @@ private class SmoothMapNavTracker {
                 isLockedOnPath = true
                 val deltaS = newS - targetS
                 if (deltaS >= -5.0 || abs(deltaS) > 120.0) {
-                    if (newS > targetS) {
+                    if (newS > targetS && effectiveFixSpeed >= 0.35) {
                         val pathSpeed = (deltaS / dtFixSec).coerceIn(0.0, 55.0)
-                        val blendedInput = if (effectiveFixSpeed > 0.3) {
-                            (effectiveFixSpeed * 0.45 + pathSpeed * 0.55)
-                        } else {
-                            pathSpeed
-                        }
+                        val blendedInput = (effectiveFixSpeed * 0.45 + pathSpeed * 0.55)
                         currentSpeedMps = currentSpeedMps * 0.45 + blendedInput * 0.55
-                    } else if (effectiveFixSpeed < 0.25) {
-                        currentSpeedMps *= 0.5
+                    } else if (effectiveFixSpeed < 0.35) {
+                        currentSpeedMps = 0.0
                     }
                     targetS = newS
                 }
@@ -2600,8 +2642,8 @@ private class SmoothMapNavTracker {
                 targetBearing = displayBearing
                 currentSpeedMps = effectiveFixSpeed
             } else {
-                velLatPerSec = (lat - targetLat) / dtFixSec
-                velLonPerSec = (lon - targetLon) / dtFixSec
+                velLatPerSec = if (effectiveFixSpeed >= 0.35) (lat - targetLat) / dtFixSec else 0.0
+                velLonPerSec = if (effectiveFixSpeed >= 0.35) (lon - targetLon) / dtFixSec else 0.0
                 if (movedMeters >= 1.2) {
                     targetBearing = calcBearing(targetLat, targetLon, lat, lon)
                 } else if (hasBearing) {
@@ -2609,7 +2651,7 @@ private class SmoothMapNavTracker {
                 }
                 targetLat = lat
                 targetLon = lon
-                currentSpeedMps = currentSpeedMps * 0.40 + effectiveFixSpeed * 0.60
+                currentSpeedMps = if (effectiveFixSpeed < 0.35) 0.0 else (currentSpeedMps * 0.40 + effectiveFixSpeed * 0.60)
             }
         }
 
@@ -2620,7 +2662,7 @@ private class SmoothMapNavTracker {
 
     /**
      * 毎フレーム (60〜120fps) 呼ばれ、速度自体も連続フィルタリングしながら displayLat / displayLon / displayBearing を等速前進させる
-     * （GPS測位の揺らぎで displayS がわずかに先行しても絶対に一時停止せず滑らかに巡航速度を変調する）
+     * （静止時は外挿ゼロでピタッと静止し、走行中は滑らかに巡航速度を変調する）
      */
     fun stepFrame(dtSec: Double, lookAheadMeters: Double) {
         if (!isInitialized) return
@@ -2630,25 +2672,27 @@ private class SmoothMapNavTracker {
             0.0
         }
 
-        // 3.5秒以上新しいGPS測位が来ない場合（信号待ち停止など）は徐々に減速
+        // 2.2秒以上新しいGPS測位が来ない場合（信号待ち停止など）は徐々に減速
         val decayFactor = if (elapsedSinceFixSec > 2.2) {
             (1.0 - (elapsedSinceFixSec - 2.2) * 0.45).coerceIn(0.0, 1.0)
         } else {
             1.0
         }
-        val activeCruiseSpeed = currentSpeedMps * decayFactor
+        val activeCruiseSpeed = if (currentSpeedMps < 0.35) 0.0 else currentSpeedMps * decayFactor
 
         if (isLockedOnPath && masterPath.size >= 2 && cumDist.isNotEmpty()) {
             val totalLen = cumDist.last()
-            val deadReckonSec = elapsedSinceFixSec.coerceIn(0.0, 1.25)
+            val deadReckonSec = if (activeCruiseSpeed < 0.35) 0.0 else elapsedSinceFixSec.coerceIn(0.0, 1.25)
             val predictedTargetS = (targetS + activeCruiseSpeed * deadReckonSec * 0.88).coerceIn(0.0, totalLen)
             val diffS = predictedTargetS - displayS
 
-            if (abs(diffS) > 350.0) {
+            if (activeCruiseSpeed < 0.2 && abs(diffS) < 0.6) {
+                displayS = predictedTargetS
+                smoothVelMps = 0.0
+            } else if (abs(diffS) > 350.0) {
                 displayS = predictedTargetS
                 smoothVelMps = activeCruiseSpeed
             } else {
-                // diffS < 0（先行時）でも速度を 0 に落とさず、巡航速度の55%以上を保ちながら滑らかに収束させることでカクつき（一時停止）をゼロにする
                 val desiredVel = if (diffS >= 0.0) {
                     activeCruiseSpeed + (diffS * 1.55).coerceAtMost(activeCruiseSpeed * 0.80 + 3.0)
                 } else {
@@ -2665,8 +2709,8 @@ private class SmoothMapNavTracker {
             displayLon = sample.second
             targetBearing = sample.third
         } else {
-            // フリー走行時のC1連続速度補間
-            val deadReckonSec = elapsedSinceFixSec.coerceIn(0.0, 1.2)
+            // フリー走行時のC1連続速度補間（静止時は外挿せず目標点へ収束して停止）
+            val deadReckonSec = if (activeCruiseSpeed < 0.35) 0.0 else elapsedSinceFixSec.coerceIn(0.0, 1.2)
             val predLat = targetLat + velLatPerSec * deadReckonSec * 0.85 * decayFactor
             val predLon = targetLon + velLonPerSec * deadReckonSec * 0.85 * decayFactor
             val desiredVelLat = velLatPerSec * decayFactor + (predLat - displayLat) * 2.2

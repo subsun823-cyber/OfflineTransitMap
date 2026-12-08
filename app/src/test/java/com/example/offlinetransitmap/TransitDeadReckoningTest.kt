@@ -141,4 +141,118 @@ class TransitDeadReckoningTest {
         // 西へ進んでいること (lon が小さくなっている)
         assertTrue("Train should progress westward from Shinjuku", progressed!!.longitude < keioUnderground[0].second)
     }
+
+    @Test
+    fun testStationaryUserDoesNotDriftDuringWalkToTrainNav() {
+        val now = LocalDateTime.of(2026, 12, 8, 18, 0, 0)
+        val trackCoords = listOf(
+            Pair(35.6896, 139.7006),
+            Pair(35.6800, 139.6840),
+            Pair(35.6738, 139.6672)
+        )
+        val leg = RouteLeg(
+            isWalk = false,
+            fromName = "新宿",
+            toName = "笹塚",
+            depTime = now,
+            arrTime = now.plusMinutes(6),
+            operatorLabel = "京王電鉄",
+            lineName = "京王線",
+            headsign = "京王八王子",
+            path = trackCoords,
+            intermediateStops = listOf("新宿", "笹塚"),
+            stopCoords = listOf(trackCoords.first(), trackCoords.last()),
+            stopArrMinutes = listOf(0, 6)
+        )
+
+        // 線路付近で静止している（速度 0.0 m/s）
+        TransitDeadReckoningEngine.onRealGpsCoords(
+            lat = 35.6896,
+            lon = 139.7006,
+            speedMps = 0.0f,
+            timeMs = System.currentTimeMillis() - 5000L,
+            leg = leg
+        )
+
+        // GPS間隔が空いて step() が呼ばれても勝手に動いてはならない
+        for (i in 1..5) {
+            TransitDeadReckoningEngine.step(leg, now.plusSeconds(i.toLong()))
+        }
+        assertFalse("Stationary user must not engage dead reckoning", TransitDeadReckoningEngine.isDeadReckoningActive)
+        assertEquals(35.6896, TransitDeadReckoningEngine.currentState?.latitude ?: 0.0, 0.00001)
+        assertEquals(139.7006, TransitDeadReckoningEngine.currentState?.longitude ?: 0.0, 0.00001)
+    }
+
+    @Test
+    fun testOffTrackUserDoesNotTeleportOntoRailway() {
+        val now = LocalDateTime.of(2026, 12, 8, 18, 0, 0)
+        val trackCoords = listOf(
+            Pair(35.6896, 139.7006),
+            Pair(35.6800, 139.6840),
+            Pair(35.6738, 139.6672)
+        )
+        val leg = RouteLeg(
+            isWalk = false,
+            fromName = "新宿",
+            toName = "笹塚",
+            depTime = now,
+            arrTime = now.plusMinutes(6),
+            operatorLabel = "京王電鉄",
+            lineName = "京王線",
+            headsign = "京王八王子",
+            path = trackCoords,
+            intermediateStops = listOf("新宿", "笹塚"),
+            stopCoords = listOf(trackCoords.first(), trackCoords.last()),
+            stopArrMinutes = listOf(0, 6)
+        )
+
+        // 線路から約1km離れた自宅・駅外でGPSノイズにより速度が一時的に付いたケース
+        TransitDeadReckoningEngine.onRealGpsCoords(
+            lat = 35.6990,
+            lon = 139.7006,
+            speedMps = 4.0f,
+            timeMs = System.currentTimeMillis() - 5000L,
+            leg = leg
+        )
+
+        TransitDeadReckoningEngine.step(leg, now.plusSeconds(5))
+        assertFalse("Off-track user (>350m away) must not engage dead reckoning", TransitDeadReckoningEngine.isDeadReckoningActive)
+        assertEquals(35.6990, TransitDeadReckoningEngine.currentState?.latitude ?: 0.0, 0.00001)
+        assertEquals(139.7006, TransitDeadReckoningEngine.currentState?.longitude ?: 0.0, 0.00001)
+    }
+
+    @Test
+    fun testBeforeDepartureDoesNotMoveAndDisengageStopsDeadReckoning() {
+        val depTime = LocalDateTime.of(2026, 12, 8, 18, 10, 0)
+        val trackCoords = listOf(
+            Pair(35.6896, 139.7006),
+            Pair(35.6800, 139.6840),
+            Pair(35.6738, 139.6672)
+        )
+        val leg = RouteLeg(
+            isWalk = false,
+            fromName = "新宿",
+            toName = "笹塚",
+            depTime = depTime,
+            arrTime = depTime.plusMinutes(6),
+            operatorLabel = "京王電鉄",
+            lineName = "京王線",
+            headsign = "京王八王子",
+            path = trackCoords,
+            intermediateStops = listOf("新宿", "笹塚"),
+            stopCoords = listOf(trackCoords.first(), trackCoords.last()),
+            stopArrMinutes = listOf(0, 6)
+        )
+
+        // 発車5分前（まだ徒歩で駅に向かっている／ホーム待機中）は地下でも勝手に進まない
+        TransitDeadReckoningEngine.step(leg, depTime.minusMinutes(5))
+        assertFalse("Must not engage dead reckoning before departure time", TransitDeadReckoningEngine.isDeadReckoningActive)
+
+        // 発車時刻に地下発車して自律航法が作動した後、降車／徒歩へ切り替わったら即解除されること
+        TransitDeadReckoningEngine.step(leg, depTime.plusSeconds(5))
+        assertTrue("Underground departure at depTime should engage dead reckoning", TransitDeadReckoningEngine.isDeadReckoningActive)
+
+        TransitDeadReckoningEngine.disengageIfNotRiding()
+        assertFalse("disengageIfNotRiding must immediately disable dead reckoning", TransitDeadReckoningEngine.isDeadReckoningActive)
+    }
 }

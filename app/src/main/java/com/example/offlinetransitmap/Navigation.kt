@@ -798,15 +798,20 @@ class NavigationService : Service() {
         override fun run() {
             val now = LocalDateTime.now()
             val curTransitLeg = getCurrentActiveTransitLeg()
+            val currentGuidanceKind = NavigationState.guidance?.kind
             val isRidingTransit = curTransitLeg != null && !curTransitLeg.isWalk &&
+                currentGuidanceKind == GuidanceKind.RIDE &&
                 (curTransitLeg.depTime == null || !now.isBefore(curTransitLeg.depTime))
-            if (curTransitLeg != null && !curTransitLeg.isWalk) {
-                // 武蔵野線・京王線・地下鉄などのトンネル・地下区間対応: GPS途絶時は線路幾何・ダイヤ・加減速プロファイルによる自律航法ステップを実行
+            if (isRidingTransit && curTransitLeg != null) {
+                // 実際に電車・バスに乗車中（RIDE かつ発車時刻以降）のトンネル・地下区間のみ自律航法を実行
                 val drLocation = TransitDeadReckoningEngine.step(curTransitLeg, now)
-                if (drLocation != null) {
+                if (drLocation != null && TransitDeadReckoningEngine.isDeadReckoningActive) {
                     lastLocation = drLocation
                     NavigationState.location = drLocation
                 }
+            } else {
+                // 徒歩・自転車・駅待機中（WALK / BICYCLE / WAIT）は絶対に線路推測航法で座標を動かさない
+                TransitDeadReckoningEngine.disengageIfNotRiding()
             }
             evaluate()
             val desiredProfile = resolveNavGpsProfile(
@@ -838,7 +843,8 @@ class NavigationService : Service() {
             }
 
             val curTransitLeg = getCurrentActiveTransitLeg()
-            TransitDeadReckoningEngine.onRealGpsReceived(location, curTransitLeg)
+            val ridingLegForDr = if (NavigationState.guidance?.kind == GuidanceKind.RIDE) curTransitLeg else null
+            TransitDeadReckoningEngine.onRealGpsReceived(location, ridingLegForDr)
             val lineHint = curTransitLeg?.lineName
             val typeHint = curTransitLeg?.trainType
             if (acc <= 120f && (lastConquestLat.isNaN() || calcDistanceMeters(lastConquestLat, lastConquestLon, lat, lon) >= 80)) {

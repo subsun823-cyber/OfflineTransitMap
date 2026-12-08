@@ -24,6 +24,19 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-08-train-nav-puck-icon-and-phantom-drift-fix",
+            date = "2026/12/08",
+            category = ChangeCategory.FIX,
+            title = "電車ナビ中の現在地アイコンが車両表示にならない不具合＋徒歩→電車ナビ静止時の勝手な座標移動を修正",
+            summary = "①MapLibreMapView の SmoothNavPuckOverlay で列車アイコン解決の remember キーに isTrainNav が抜けていたため、ナビ開始直後に null が固定キャッシュされて電車アイコンへ切り替わらない不具合を修正し、乗換時の現在レグ追従・バス車両アイコン解決にも対応しました。②NavigationService の定期タイマーが徒歩・待機レグ中でも後続電車レグに対してトンネル自律航法（TransitDeadReckoningEngine）を発動していた不具合を修正し、乗車中（GuidanceKind.RIDE）かつ発車時刻以降・走行中・線路上近傍の条件を満たさない限り自律移動しないようにしました。あわせて地図スムージング処理の静止時GPSブレ抑制を強化しました。",
+            modifiedFiles = listOf(
+                "MapLibreMapView.kt",
+                "Navigation.kt",
+                "TransitDeadReckoningEngine.kt",
+                "TransitDeadReckoningTest.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-08-lcd-delay-reason-priority-toei-negation-and-jp-line-names",
             date = "2026/12/08",
             category = ChangeCategory.FIX,
