@@ -350,4 +350,31 @@ class JrCentralTokaidoTest {
         assertEquals(0, resolveJr315StoppingViewMode(5_000L, hasStationTransfers = false, isAlightTransferStation = false))
         assertEquals(7, resolveJr315StoppingViewMode(7_000L, hasStationTransfers = true, isAlightTransferStation = false))
     }
+
+    @Test
+    fun jrCentralAndGotembaTransferBadges_includeMatsudaKusanagiAndNeighbors() {
+        val matsudaOnGotemba = resolveStationTransferBadges("松田", "CB")
+        assertTrue(matsudaOnGotemba.any { it.prefix == "OH" && it.nameJp.contains("小田急") })
+        assertEquals("小田急線", formatJr315CompactTransferLabel(matsudaOnGotemba.first(), isEnglish = false))
+        assertEquals("Odakyū Line", formatJr315CompactTransferLabel(matsudaOnGotemba.first(), isEnglish = true))
+
+        val shinMatsudaOnOdakyu = resolveStationTransferBadges("新松田", "OH")
+        assertTrue(shinMatsudaOnOdakyu.any { it.prefix == "CB" && it.nameJp.contains("御殿場線") })
+
+        val kusanagiOnTokaido = resolveStationTransferBadges("草薙", "CA")
+        assertTrue(kusanagiOnTokaido.any { it.prefix == "S" && it.nameJp.contains("静岡鉄道") })
+
+        val higashiShizuokaOnTokaido = resolveStationTransferBadges("東静岡", "CA")
+        assertTrue(higashiShizuokaOnTokaido.any { it.prefix == "S" && it.nameJp.contains("静岡鉄道") })
+
+        val itoOnItoLine = resolveStationTransferBadges("伊東", "JT")
+        assertTrue(itoOnItoLine.any { it.prefix == "IZ" && it.nameJp.contains("伊豆急行") })
+
+        val chigasakiOnTokaido = resolveStationTransferBadges("茅ケ崎", "JT")
+        assertTrue(chigasakiOnTokaido.any { it.nameJp.contains("相模線") })
+
+        val fujisawaOnTokaido = resolveStationTransferBadges("藤沢", "JT")
+        assertTrue(fujisawaOnTokaido.any { it.prefix == "OE" })
+        assertTrue(fujisawaOnTokaido.any { it.prefix == "EN" })
+    }
 }

@@ -2011,7 +2011,10 @@ fun TrainLcdMonitorCard(
                             if (isJrCentral315) {
                                 TrainLcdJr315CorridorOverviewView(
                                     lcdState = lcdState,
-                                    lineColor = lineColor
+                                    lineColor = lineColor,
+                                    prevIsEnglish = prevTopEnglish,
+                                    curIsEnglish = curTopEnglish,
+                                    langProgressProvider = syncedLangProgressProvider
                                 )
                             } else {
                                 TrainLcdTwoRowAllStationsView(
@@ -5581,7 +5584,7 @@ private fun TrainLcdJr315SingleRowProgressView(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(start = 10.dp, end = 22.dp)
+                .padding(start = 10.dp, end = 28.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxSize(),
@@ -5721,19 +5724,19 @@ private fun TrainLcdJr315SingleRowProgressView(
 
         Spacer(Modifier.height(3.dp))
 
-        // 2. JR東海315系 左→右 ラインカラー進行バー（通過済グレー帯 ＋ 白四角停車枠 ＋ 赤/青白縁シェブロン）
+        // 2. JR東海315系 左→右 ラインカラー進行バー（通過済グレー帯 ＋ 所要分数入り白四角停車枠 ＋ 赤/青白縁シェブロン ＋ 右先端「分/min」）
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(25.dp)
-                .padding(end = 8.dp)
+                .height(27.dp)
+                .padding(end = 4.dp)
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
-                val arrowTipW = 14.dp.toPx()
+                val arrowTipW = 24.dp.toPx()
                 val contentStart = 10.dp.toPx()
-                val contentEnd = w - 14.dp.toPx()
+                val contentEnd = w - 24.dp.toPx()
                 val slotW = (contentEnd - contentStart) / 8f
                 val slot0CenterX = contentStart + slotW * 0.5f
 
@@ -5775,11 +5778,40 @@ private fun TrainLcdJr315SingleRowProgressView(
                 )
             }
 
-            // 停車駅の白四角枠（通過駅は小ドット）
+            // 右先端の「分 / min」ラベル（埼京線と同一の同時等速クロスフェード）
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(26.dp)
+                    .fillMaxHeight()
+                    .padding(end = 5.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                LcdLangCrossfade(
+                    previousState = prevIsEnglish,
+                    currentState = curIsEnglish,
+                    progressProvider = langProgressProvider,
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.fillMaxSize()
+                ) { isEn ->
+                    Text(
+                        text = if (isEn) "min" else "分",
+                        color = Color.White,
+                        fontSize = if (isEn) 9.sp else 10.sp,
+                        fontWeight = FontWeight.Black,
+                        fontFamily = if (isEn) lcdFonts.latin else lcdFonts.jp,
+                        maxLines = 1,
+                        softWrap = false,
+                        style = LocalTextStyle.current.copy(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                    )
+                }
+            }
+
+            // 停車駅の所要分数入り白四角枠（通過駅は小ドット）
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 10.dp, end = 14.dp)
+                    .padding(start = 10.dp, end = 24.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxSize(),
@@ -5809,25 +5841,43 @@ private fun TrainLcdJr315SingleRowProgressView(
                                                 .background(Color.White.copy(alpha = 0.55f), CircleShape)
                                         )
                                     } else {
-                                        val sqShape = RoundedCornerShape(1.5.dp)
+                                        val sqShape = RoundedCornerShape(2.dp)
+                                        val minText = "${stop.minutesFromNow}"
                                         Box(
                                             modifier = Modifier
-                                                .width(22.dp)
-                                                .height(15.dp)
+                                                .width(26.dp)
+                                                .height(19.dp)
                                                 .clip(sqShape)
                                                 .background(
                                                     Brush.verticalGradient(
-                                                        0.0f to Color(0xFFF3F6FA),
-                                                        0.55f to Color(0xFFE1E8F0),
-                                                        1.0f to Color(0xFFCBD5E1)
+                                                        0.0f to Color(0xFFF8FAFC),
+                                                        0.55f to Color(0xFFE6EDF4),
+                                                        1.0f to Color(0xFFD0DAE5)
                                                     )
                                                 )
                                                 .border(
                                                     width = if (stop.isAlightStation) 1.5.dp else 0.7.dp,
                                                     color = if (stop.isAlightStation) LCD_ALIGHT_RED else Color(0xFF64748B).copy(alpha = 0.45f),
                                                     shape = sqShape
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = minText,
+                                                color = if (stop.isAlightStation) LCD_ALIGHT_RED else JR315_INK_DARK,
+                                                fontSize = if (minText.length >= 3) 10.5.sp else 13.sp,
+                                                fontWeight = FontWeight.Black,
+                                                fontFamily = lcdFonts.latin,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                style = LocalTextStyle.current.copy(
+                                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                    textGeometricTransform = TextGeometricTransform(
+                                                        scaleX = if (minText.length >= 3) 0.84f else 1f
+                                                    )
                                                 )
-                                        )
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -5848,14 +5898,22 @@ private fun TrainLcdJr315SingleRowProgressView(
             }
         }
 
-        // 3. バー直下のコンパクト乗換路線表示（資料3: 静岡直下の「新幹線」 / 資料1: Fuji直下の「[CC] Minobu Line」）
+        // 3. バー直下のコンパクト乗換路線表示（資料3: 静岡直下の「新幹線」 / 資料1: Fuji直下の「[CC] Minobu Line」 / 松田「[OH] 小田急線」等）
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(24.dp)
-                .padding(start = 10.dp, end = 22.dp),
+                .padding(start = 10.dp, end = 28.dp),
             contentAlignment = Alignment.TopCenter
         ) {
+            val slotPrimaryTransfers = remember(windowStops) {
+                (0 until 8).map { idx ->
+                    val list = windowStops.getOrNull(idx)?.transferLines.orEmpty()
+                    list.firstOrNull { it.nameJp.contains("新幹線") }
+                        ?: list.firstOrNull { it.prefix.isNotBlank() }
+                        ?: list.firstOrNull()
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -5863,14 +5921,12 @@ private fun TrainLcdJr315SingleRowProgressView(
             ) {
                 var lastRenderedTransferSlot = -2
                 for (slotIdx in 0 until 8) {
-                    val stop = windowStops.getOrNull(slotIdx)
-                    val primaryTransfer = remember(stop?.kanji, stop?.transferLines) {
-                        val list = stop?.transferLines.orEmpty()
-                        list.firstOrNull { it.nameJp.contains("新幹線") }
-                            ?: list.firstOrNull { it.prefix.isNotBlank() }
-                            ?: list.firstOrNull()
-                    }
-                    val canRenderHere = primaryTransfer != null && (slotIdx - lastRenderedTransferSlot >= 2)
+                    val primaryTransfer = slotPrimaryTransfers[slotIdx]
+                    val nextIsShinkansen = slotIdx < 7 && slotPrimaryTransfers[slotIdx + 1]?.nameJp?.contains("新幹線") == true
+                    val isThisShinkansen = primaryTransfer?.nameJp?.contains("新幹線") == true
+                    val canRenderHere = primaryTransfer != null &&
+                        (slotIdx - lastRenderedTransferSlot >= 2) &&
+                        !(nextIsShinkansen && !isThisShinkansen)
                     if (canRenderHere) lastRenderedTransferSlot = slotIdx
 
                     Box(
@@ -5920,7 +5976,7 @@ private fun TrainLcdJr315SingleRowProgressView(
                                         }
                                     }
                                 } else if (transferBadge.prefix.isNotBlank()) {
-                                    // 資料1の「Fuji」直下にある小型路線記号枠（[CC] 等）
+                                    // 資料1の「Fuji」直下にある小型路線記号枠（[CC] / [OH] 等）
                                     Box(
                                         modifier = Modifier
                                             .height(11.dp)
@@ -5957,11 +6013,7 @@ private fun TrainLcdJr315SingleRowProgressView(
                                     progressProvider = langProgressProvider,
                                     contentAlignment = Alignment.CenterStart
                                 ) { isEn ->
-                                    val label = if (isShinkansen) {
-                                        if (isEn) "Shinkansen" else "新幹線"
-                                    } else {
-                                        if (isEn) transferBadge.nameEn.substringBefore(" (") else transferBadge.nameJp.substringBefore("（")
-                                    }
+                                    val label = formatJr315CompactTransferLabel(transferBadge, isEn)
                                     Text(
                                         text = label,
                                         color = JR315_INK_DARK,
@@ -5980,6 +6032,28 @@ private fun TrainLcdJr315SingleRowProgressView(
                 }
             }
         }
+    }
+}
+
+/**
+ * JR東海315系 8駅路線図バー直下のコンパクト乗換ラベルを整形する。
+ */
+internal fun formatJr315CompactTransferLabel(
+    badge: TrainTransferBadgeInfo,
+    isEnglish: Boolean
+): String {
+    val jp = badge.nameJp
+    return when {
+        jp.contains("新幹線") -> if (isEnglish) "Shinkansen" else "新幹線"
+        jp.contains("小田急小田原") -> if (isEnglish) "Odakyū Line" else "小田急線"
+        jp.contains("静岡鉄道") -> if (isEnglish) "Shizuoka Rwy" else "静岡鉄道"
+        jp.contains("駿豆線") -> if (isEnglish) "Sunzu Line" else "駿豆線"
+        jp.contains("天竜浜名湖") -> if (isEnglish) "Tenhama Line" else "天浜線"
+        jp.contains("大井川鐵道") -> if (isEnglish) "Ōigawa Rwy" else "大井川鐵道"
+        jp.contains("遠州鉄道") -> if (isEnglish) "Enshū Rwy" else "遠州鉄道"
+        jp.contains("御殿場線") -> if (isEnglish) "Gotemba Line" else "御殿場線"
+        jp.contains("身延線") -> if (isEnglish) "Minobu Line" else "身延線"
+        else -> if (isEnglish) badge.nameEn.substringBefore(" (") else jp.substringBefore("（")
     }
 }
 
@@ -6046,14 +6120,18 @@ private fun Jr315BarChevronOverlay(
 }
 
 /**
- * JR東海 315系風 下段ビュー2: 全区間俯瞰路線バー（資料2「富士 CA-08 〜 菊川 CA-26 〜 浜松 CA-34」完全準拠）
+ * JR東海 315系風 下段ビュー2: 全区間俯瞰路線バー（資料2「富士 CA-08 〜 菊川 CA-26 〜 浜松 CA-34」準拠＋所要分数表示）
  * - 縦書き小型漢字駅名 ＋ 横書き駅番号（CA-08）
  * - 細身のラインカラー路線バー ＋ 白丸停車ドット ＋ 省略波線「〜」 ＋ 青色現在地シェブロン
+ * - バー直下に各停車駅の所要分数（分 / min）をコンパクト表示
  */
 @Composable
 private fun TrainLcdJr315CorridorOverviewView(
     lcdState: TrainLcdResolvedState,
-    lineColor: Color
+    lineColor: Color,
+    prevIsEnglish: Boolean,
+    curIsEnglish: Boolean,
+    langProgressProvider: () -> Float
 ) {
     val startIdx = lcdState.prevStopIndex.coerceIn(0, (lcdState.allStops.size - 1).coerceAtLeast(0))
     val layout = remember(lcdState.allStops, startIdx) {
@@ -6088,7 +6166,7 @@ private fun TrainLcdJr315CorridorOverviewView(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 10.dp),
+                .padding(vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -6096,7 +6174,7 @@ private fun TrainLcdJr315CorridorOverviewView(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(114.dp)
+                    .height(112.dp)
                     .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
@@ -6264,6 +6342,98 @@ private fun TrainLcdJr315CorridorOverviewView(
                         style = Stroke(width = 1.2.dp.toPx(), join = StrokeJoin.Miter)
                     )
                     drawPath(path = chevPath, color = Color(0xFF1D6FE2))
+                }
+            }
+
+            Spacer(Modifier.height(3.dp))
+
+            // 3. バー直下の所要分数行（各停車駅の所要分数 ＋ 右端「分 / min」単位ラベル）
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(16.dp)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                layout.directStops.forEachIndexed { idx, stop ->
+                    val isUpcomingStop = !stop.isPassStation && stop.minutesFromNow > 0 && idx.toFloat() >= trainSlotPos
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isUpcomingStop) {
+                            val minStr = "${stop.minutesFromNow}"
+                            Text(
+                                text = minStr,
+                                color = if (stop.isAlightStation) LCD_ALIGHT_RED else Color(0xFF1E293B),
+                                fontSize = if (minStr.length >= 3) 7.sp else 8.sp,
+                                lineHeight = 8.5.sp,
+                                fontWeight = FontWeight.Black,
+                                fontFamily = lcdFonts.latin,
+                                maxLines = 1,
+                                softWrap = false,
+                                style = LocalTextStyle.current.copy(
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    textGeometricTransform = TextGeometricTransform(
+                                        scaleX = if (minStr.length >= 3) 0.80f else 0.92f
+                                    )
+                                )
+                            )
+                        } else if (idx == 0) {
+                            LcdLangCrossfade(
+                                previousState = prevIsEnglish,
+                                currentState = curIsEnglish,
+                                progressProvider = langProgressProvider,
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxSize()
+                            ) { isEn ->
+                                Text(
+                                    text = if (isEn) "min" else "分",
+                                    color = Color(0xFF475569),
+                                    fontSize = 7.5.sp,
+                                    lineHeight = 8.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFamily = if (isEn) lcdFonts.latin else lcdFonts.jp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    style = LocalTextStyle.current.copy(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (layout.hasWaveBreak && layout.terminusStop != null) {
+                    Spacer(Modifier.width(10.dp))
+                    val term = layout.terminusStop
+                    Box(
+                        modifier = Modifier
+                            .width(26.dp)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (term.minutesFromNow > 0) {
+                            val termMin = "${term.minutesFromNow}"
+                            Text(
+                                text = termMin,
+                                color = if (term.isAlightStation) LCD_ALIGHT_RED else Color(0xFF1E293B),
+                                fontSize = if (termMin.length >= 3) 7.5.sp else 8.5.sp,
+                                lineHeight = 8.5.sp,
+                                fontWeight = FontWeight.Black,
+                                fontFamily = lcdFonts.latin,
+                                maxLines = 1,
+                                softWrap = false,
+                                style = LocalTextStyle.current.copy(
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    textGeometricTransform = TextGeometricTransform(
+                                        scaleX = if (termMin.length >= 3) 0.84f else 0.96f
+                                    )
+                                )
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -10877,10 +11047,36 @@ fun resolveStationTransferBadges(stationKanji: String, currentPrefix: String): L
             TrainTransferBadgeInfo("CO", "中央本線", "Chūō Main Line", Color(0xFF0068B7)),
             TrainTransferBadgeInfo("", "小海線", "Koumi Line", Color(0xFF2E8B57))
         )
-        // === JR東日本・JR東海 東海道線主要乗換駅（国府津・小田原・熱海〜豊橋） ===
+        // === JR東日本・JR東海 東海道線・御殿場線・身延線・接続各線主要乗換駅 ===
+        "藤沢" -> listOf(
+            TrainTransferBadgeInfo("JT", "東海道線", "Tōkaidō Line", Color(0xFFF68B1E)),
+            TrainTransferBadgeInfo("OE", "小田急江ノ島線", "Odakyū Enoshima Line", Color(0xFF007ED5)),
+            TrainTransferBadgeInfo("EN", "江ノ島電鉄線", "Enoden", Color(0xFF009944))
+        )
+        "茅ケ崎", "茅ヶ崎" -> listOf(
+            TrainTransferBadgeInfo("JT", "東海道線", "Tōkaidō Line", Color(0xFFF68B1E)),
+            TrainTransferBadgeInfo("", "相模線", "Sagami Line", Color(0xFF009793))
+        )
+        "海老名" -> listOf(
+            TrainTransferBadgeInfo("OH", "小田急小田原線", "Odakyū Odawara Line", Color(0xFF007ED5)),
+            TrainTransferBadgeInfo("SO", "相鉄本線", "Sōtetsu Main Line", Color(0xFF002060)),
+            TrainTransferBadgeInfo("", "相模線", "Sagami Line", Color(0xFF009793))
+        )
+        "厚木" -> listOf(
+            TrainTransferBadgeInfo("OH", "小田急小田原線", "Odakyū Odawara Line", Color(0xFF007ED5)),
+            TrainTransferBadgeInfo("", "相模線", "Sagami Line", Color(0xFF009793))
+        )
         "国府津" -> listOf(
             TrainTransferBadgeInfo("JT", "東海道線", "Tōkaidō Line", Color(0xFFF68B1E)),
             TrainTransferBadgeInfo("CB", "御殿場線", "Gotemba Line", Color(0xFF40743C))
+        )
+        "松田" -> listOf(
+            TrainTransferBadgeInfo("CB", "御殿場線", "Gotemba Line", Color(0xFF40743C)),
+            TrainTransferBadgeInfo("OH", "小田急小田原線（新松田）", "Odakyū Odawara Line (Shin-Matsuda)", Color(0xFF007ED5))
+        )
+        "新松田" -> listOf(
+            TrainTransferBadgeInfo("OH", "小田急小田原線", "Odakyū Odawara Line", Color(0xFF007ED5)),
+            TrainTransferBadgeInfo("CB", "JR御殿場線（松田）", "JR Gotemba Line (Matsuda)", Color(0xFF40743C))
         )
         "小田原" -> listOf(
             TrainTransferBadgeInfo("", "東海道新幹線", "Tōkaidō Shinkansen", Color(0xFF0080FF)),
@@ -10888,11 +11084,19 @@ fun resolveStationTransferBadges(stationKanji: String, currentPrefix: String): L
             TrainTransferBadgeInfo("OH", "小田急小田原線・箱根登山線", "Odakyū / Hakone Tozan", Color(0xFF007ED5)),
             TrainTransferBadgeInfo("ID", "伊豆箱根鉄道大雄山線", "Daiyūzan Line", Color(0xFF0072BC))
         )
+        "箱根湯本" -> listOf(
+            TrainTransferBadgeInfo("OH", "小田急・箱根登山線（小田原方面）", "Odakyū / Hakone Tozan", Color(0xFF007ED5)),
+            TrainTransferBadgeInfo("OH", "箱根登山電車（強羅方面）", "Hakone Tozan Railway", Color(0xFFEA580C))
+        )
         "熱海" -> listOf(
             TrainTransferBadgeInfo("", "東海道新幹線", "Tōkaidō Shinkansen", Color(0xFF0080FF)),
             TrainTransferBadgeInfo("JT", "東海道線（小田原・東京方面）", "Tōkaidō Line (JR East)", Color(0xFFF68B1E)),
             TrainTransferBadgeInfo("CA", "東海道本線（三島・静岡方面）", "Tōkaidō Line (JR Central)", Color(0xFFF5761A)),
             TrainTransferBadgeInfo("JT", "伊東線", "Itō Line", Color(0xFF00B261))
+        )
+        "伊東" -> listOf(
+            TrainTransferBadgeInfo("JT", "伊東線", "Itō Line", Color(0xFF00B261)),
+            TrainTransferBadgeInfo("IZ", "伊豆急行線", "Izukyū Line", Color(0xFF0088CE))
         )
         "三島" -> listOf(
             TrainTransferBadgeInfo("", "東海道新幹線", "Tōkaidō Shinkansen", Color(0xFF0080FF)),
@@ -10914,6 +11118,14 @@ fun resolveStationTransferBadges(stationKanji: String, currentPrefix: String): L
         "清水" -> listOf(
             TrainTransferBadgeInfo("CA", "東海道本線", "Tōkaidō Line", Color(0xFFF5761A)),
             TrainTransferBadgeInfo("S", "静岡鉄道（新清水）", "Shizuoka Railway", Color(0xFF009944))
+        )
+        "草薙" -> listOf(
+            TrainTransferBadgeInfo("CA", "東海道本線", "Tōkaidō Line", Color(0xFFF5761A)),
+            TrainTransferBadgeInfo("S", "静岡鉄道（草薙）", "Shizuoka Railway", Color(0xFF009944))
+        )
+        "東静岡" -> listOf(
+            TrainTransferBadgeInfo("CA", "東海道本線", "Tōkaidō Line", Color(0xFFF5761A)),
+            TrainTransferBadgeInfo("S", "静岡鉄道（長沼）", "Shizuoka Railway (Naganuma)", Color(0xFF009944))
         )
         "静岡" -> listOf(
             TrainTransferBadgeInfo("", "東海道新幹線", "Tōkaidō Shinkansen", Color(0xFF0080FF)),
@@ -12490,12 +12702,22 @@ fun resolveStationTransferStructure(
             "高尾" -> "京王高尾線"
             "大月" -> "富士急行線"
             "甲府" -> "身延線"
+            "国府津" -> "東海道線"
+            "松田" -> "小田急小田原線（新松田）"
+            "新松田" -> "JR御殿場線（松田）"
             "熱海" -> "東海道新幹線"
+            "伊東" -> "伊豆急行線"
             "三島" -> "伊豆箱根鉄道駿豆線"
             "沼津" -> "御殿場線"
+            "吉原" -> "岳南電車"
             "富士" -> "身延線"
+            "清水" -> "静岡鉄道（新清水）"
+            "草薙" -> "静岡鉄道（草薙）"
             "静岡" -> "東海道新幹線"
+            "金谷" -> "大井川鐵道大井川本線"
+            "掛川" -> "東海道新幹線"
             "浜松" -> "東海道新幹線"
+            "新所原" -> "天竜浜名湖鉄道"
             "豊橋" -> "東海道新幹線"
             "調布" -> "京王相模原線"
             "明大前" -> "京王井の頭線"

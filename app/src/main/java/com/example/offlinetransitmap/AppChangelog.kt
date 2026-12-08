@@ -24,6 +24,17 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-08-jr315-lcd-minutes-and-transfers",
+            date = "2026/12/08",
+            category = ChangeCategory.UI,
+            title = "JR東海315系風LCDへ所要時間（分/min）表示を追加し、松田・草薙などの乗換案内漏れを修正",
+            summary = "①JR東海315系風LCDの8駅拡大路線図（停車白四角枠内＋右矢印先端「分/min」）および全区間俯瞰路線バー（バー直下の各駅所要分数＋「分/min」）へ所要時間表示を追加しました（文字切替アニメーションは既存のまま維持）。②御殿場線「松田」（小田急小田原線・新松田接続）をはじめ、新松田・草薙・東静岡（静岡鉄道）・伊東（伊豆急行線）・藤沢（小田急江ノ島線/江ノ電）・茅ヶ崎・海老名・厚木・箱根湯本などの乗換路線データおよびバー直下の短縮乗換表記・新幹線優先配置を補完しました。",
+            modifiedFiles = listOf(
+                "TrainLcdMonitor.kt",
+                "JrCentralTokaidoTest.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-08-jr-central-315-lcd-prototype",
             date = "2026/12/08",
             category = ChangeCategory.FEATURE,
