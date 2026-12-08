@@ -680,11 +680,26 @@ fun TrainLcdMonitorCard(
         resolveTrainLineTheme(trainLeg.lineName, inferredOperatorLabel, trainLeg.lineColor)
     }
     val lineColor = lineTheme.lineColor
+    val isJrCentral315 = remember(
+        trainLeg.lineName,
+        inferredOperatorLabel,
+        lineTheme.linePrefix,
+        trainLeg.fromName,
+        trainLeg.toName,
+        trainLeg.intermediateStops
+    ) {
+        isJrCentral315LcdSection(
+            lineName = trainLeg.lineName,
+            operatorLabel = inferredOperatorLabel,
+            linePrefix = lineTheme.linePrefix,
+            stopNames = trainLeg.intermediateStops + listOf(trainLeg.fromName, trainLeg.toName)
+        )
+    }
 
-    // 2. 種別・行先・編成両数の解決（事業者・路線ごとの実車三菱セサミクロ種別カラー準拠）
-    val rawTrainType = trainLeg.trainType.ifBlank { "各駅停車" }
-    val (typeJp, typeEn, typeBadgeColor) = remember(rawTrainType, lineColor, trainLeg.lineName, trainLeg.operatorLabel) {
-        resolveTrainTypeDisplay(rawTrainType, lineColor, trainLeg.lineName, trainLeg.operatorLabel)
+    // 2. 種別・行先・編成両数の解決（事業者・路線ごとの実車三菱セサミクロ／JR東海315系種別カラー準拠）
+    val rawTrainType = trainLeg.trainType.ifBlank { if (isJrCentral315) "普通" else "各駅停車" }
+    val (typeJp, typeEn, typeBadgeColor) = remember(rawTrainType, lineColor, trainLeg.lineName, inferredOperatorLabel) {
+        resolveTrainTypeDisplay(rawTrainType, lineColor, trainLeg.lineName, inferredOperatorLabel)
     }
 
     val resolvedTrainHeadsign = YamanoteHeadsignResolver.resolveHeadsign(
@@ -965,13 +980,13 @@ fun TrainLcdMonitorCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
         modifier = modifier.fillMaxWidth()
     ) {
-        // 液晶パネル本体（白背景）＋ 上部枠内完結の導入アニメーションオーバーレイ
+        // 液晶パネル本体（白背景／JR東海315系は淡いブルーグレー）＋ 上部枠内完結の導入アニメーションオーバーレイ
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(3.dp)
                 .clip(RoundedCornerShape(7.dp))
-                .background(Color.White)
+                .background(if (isJrCentral315) JR315_LCD_BG_MID else Color.White)
         ) {
         Column(
             modifier = Modifier
@@ -981,6 +996,33 @@ fun TrainLcdMonitorCard(
                     scaleY = liveLcdScale
                 }
         ) {
+            if (isJrCentral315) {
+                JrCentral315LcdHeader(
+                    phase = phase,
+                    lineColor = lineColor,
+                    typeJp = typeJp,
+                    typeEn = typeEn,
+                    typeBadgeColor = typeBadgeColor,
+                    headsignKanji = headsignKanji,
+                    headsignHiragana = headsignHiragana,
+                    headsignRomaji = headsignRomaji,
+                    headsignSuffixKanji = headsignSuffixKanji,
+                    headsignSuffixHira = headsignSuffixHira,
+                    targetStop = targetStop,
+                    transferStructure = transferStructure,
+                    displayCarNo = displayCarNo,
+                    headerBadgePrefix = headerBadgePrefix,
+                    headerBadgeColor = headerBadgeColor,
+                    headerStationDigits = headerStationDigits,
+                    isTargetTrainTerminus = isTargetTrainTerminus,
+                    hideTopTypeAndDest = hideTopTypeAndDest,
+                    prevLangMode = prevLangMode,
+                    activeLangMode = activeLangMode,
+                    prevTopEnglish = prevTopEnglish,
+                    curTopEnglish = curTopEnglish,
+                    syncedLangProgressProvider = syncedLangProgressProvider
+                )
+            } else {
             // =========================================================================
             // 1. 最上段: 三菱セサミクロ準拠メタリックヘッダー（光沢ベベル種別バッジ ＋ 行先 ＋ 号車プレート）
             // =========================================================================
@@ -1661,6 +1703,7 @@ fun TrainLcdMonitorCard(
                         )
                     )
             )
+            }
 
             // =========================================================================
             // 3. 下段メインコンテンツエリア（走行状態・サイクルに応じて4種類のビューを切替）
@@ -1741,9 +1784,11 @@ fun TrainLcdMonitorCard(
 
             // 停車中（STOPPING_AT: ただいま 〇〇）の表示サイクル：
             // 乗換駅では「のりかえ / Transfer」を最優先（約6〜6.5秒）で表示し、ホーム図・構内乗換図と軽快に巡回する。
+            // JR東海315系では実車同様「ただいま」でもまず8駅路線図（赤/青シェブロン現在駅表示）を優先表示し、続いて乗換・ホーム図へ巡回する。
             val isAlightTransferStation = targetStop.isAlightStation && nextTransitLeg != null
-            val stoppingCycleModes = remember(hasStationTransfers, isAlightTransferStation) {
+            val stoppingCycleModes = remember(isJrCentral315, hasStationTransfers, isAlightTransferStation) {
                 buildList {
+                    if (isJrCentral315) add(0)
                     if (hasStationTransfers) add(7)
                     if (isAlightTransferStation) add(3)
                     add(2)
@@ -1758,6 +1803,12 @@ fun TrainLcdMonitorCard(
             val activeStoppingMode = if (phase == TrainLcdPhase.STOPPING_AT) {
                 if (stoppingManualIdx in stoppingCycleModes.indices && tickMillis < stoppingManualUntilMs) {
                     stoppingCycleModes[stoppingManualIdx]
+                } else if (isJrCentral315) {
+                    resolveJr315StoppingViewMode(
+                        tickMillis = phaseElapsedMs,
+                        hasStationTransfers = hasStationTransfers,
+                        isAlightTransferStation = isAlightTransferStation
+                    )
                 } else {
                     resolveStoppingViewMode(
                         tickMillis = phaseElapsedMs,
@@ -1777,6 +1828,9 @@ fun TrainLcdMonitorCard(
             var betweenStationManualPage by remember(phase, targetStop.kanji) {
                 mutableStateOf<LcdBetweenStationPage?>(null)
             }
+            var jr315ManualCorridorOverview by remember(phase, targetStop.kanji) {
+                mutableStateOf(false)
+            }
             var betweenStationManualUntilMs by remember(phase, targetStop.kanji) {
                 mutableLongStateOf(0L)
             }
@@ -1787,10 +1841,10 @@ fun TrainLcdMonitorCard(
             var serviceInfoManualFlipNonce by remember(serviceInfoSnapshot.items) {
                 mutableIntStateOf(0)
             }
+            val isManualBetweenActive = betweenStationManualPage != null && tickMillis < betweenStationManualUntilMs
             val activeBetweenStationPage = if (phase == TrainLcdPhase.NEXT_STATION) {
-                val manual = betweenStationManualPage
-                if (manual != null && tickMillis < betweenStationManualUntilMs) {
-                    manual
+                if (isManualBetweenActive) {
+                    betweenStationManualPage!!
                 } else {
                     resolveBetweenStationPage(
                         tickMillis = phaseElapsedMs,
@@ -1803,11 +1857,29 @@ fun TrainLcdMonitorCard(
                 LcdBetweenStationPage.ROUTE_PROGRESS
             }
 
+            val showJr315CorridorOverviewInNext = isJrCentral315 &&
+                phase == TrainLcdPhase.NEXT_STATION &&
+                lcdState.allStops.size > 8 &&
+                activeBetweenStationPage == LcdBetweenStationPage.ROUTE_PROGRESS &&
+                (
+                    if (isManualBetweenActive) {
+                        jr315ManualCorridorOverview
+                    } else {
+                        isJr315CorridorOverviewSlot(
+                            tickMillis = phaseElapsedMs,
+                            hasTransferLines = hasStationTransfers,
+                            hasDisruption = serviceInfoSnapshot.hasDisruption,
+                            serviceInfoPageCount = serviceInfoPageCount
+                        )
+                    }
+                )
+
             val bottomViewMode = when {
                 phase == TrainLcdPhase.STATION_TRANSFER -> 3
                 phase == TrainLcdPhase.STOPPING_AT -> activeStoppingMode
                 phase == TrainLcdPhase.ARRIVING_AT && showDoorGuideAtArriving -> 4
                 showTwoRowAllStations -> 1
+                showJr315CorridorOverviewInNext -> 1
                 phase == TrainLcdPhase.NEXT_STATION && activeBetweenStationPage == LcdBetweenStationPage.SERVICE_INFO -> 5
                 phase == TrainLcdPhase.NEXT_STATION && activeBetweenStationPage == LcdBetweenStationPage.TRANSFER_LIST && hasStationTransfers -> 7
                 phase == TrainLcdPhase.NEXT_STATION && activeBetweenStationPage == LcdBetweenStationPage.ONBOARD_GUIDE -> 6
@@ -1821,7 +1893,16 @@ fun TrainLcdMonitorCard(
                         indication = null
                     ) {
                         val totalDisruptions = if (serviceInfoSnapshot.hasDisruption) serviceInfoSnapshot.items.size else 0
-                        if (activeBetweenStationPage == LcdBetweenStationPage.SERVICE_INFO &&
+                        if (isJrCentral315 &&
+                            lcdState.allStops.size > 8 &&
+                            activeBetweenStationPage == LcdBetweenStationPage.ROUTE_PROGRESS &&
+                            !showJr315CorridorOverviewInNext
+                        ) {
+                            // JR東海315系: 8駅拡大路線図の次は全区間俯瞰バー（資料2枚目）へ即切替
+                            betweenStationManualPage = LcdBetweenStationPage.ROUTE_PROGRESS
+                            jr315ManualCorridorOverview = true
+                            betweenStationManualUntilMs = System.currentTimeMillis() + 12_000L
+                        } else if (activeBetweenStationPage == LcdBetweenStationPage.SERVICE_INFO &&
                             totalDisruptions >= 2 &&
                             serviceInfoPageCursor < totalDisruptions - 1
                         ) {
@@ -1829,6 +1910,7 @@ fun TrainLcdMonitorCard(
                             serviceInfoPageCursor = (serviceInfoPageCursor + 1) % totalDisruptions
                             serviceInfoManualFlipNonce++
                             betweenStationManualPage = LcdBetweenStationPage.SERVICE_INFO
+                            jr315ManualCorridorOverview = false
                             betweenStationManualUntilMs = System.currentTimeMillis() + 12_000L
                         } else {
                             if (activeBetweenStationPage == LcdBetweenStationPage.SERVICE_INFO && totalDisruptions >= 2) {
@@ -1850,6 +1932,7 @@ fun TrainLcdMonitorCard(
                                 }
                             }
                             betweenStationManualPage = nextPage
+                            jr315ManualCorridorOverview = false
                             betweenStationManualUntilMs = System.currentTimeMillis() + 12_000L
                         }
                     }
@@ -1925,24 +2008,42 @@ fun TrainLcdMonitorCard(
                             )
                         }
                         1 -> {
-                            TrainLcdTwoRowAllStationsView(
-                                lcdState = lcdState,
-                                lineColor = lineColor,
-                                prevIsEnglish = prevTopEnglish,
-                                curIsEnglish = curTopEnglish,
-                                langProgressProvider = syncedLangProgressProvider
-                            )
+                            if (isJrCentral315) {
+                                TrainLcdJr315CorridorOverviewView(
+                                    lcdState = lcdState,
+                                    lineColor = lineColor
+                                )
+                            } else {
+                                TrainLcdTwoRowAllStationsView(
+                                    lcdState = lcdState,
+                                    lineColor = lineColor,
+                                    prevIsEnglish = prevTopEnglish,
+                                    curIsEnglish = curTopEnglish,
+                                    langProgressProvider = syncedLangProgressProvider
+                                )
+                            }
                         }
                         else -> {
-                            TrainLcdSingleRowProgressView(
-                                lcdState = lcdState,
-                                trainLeg = trainLeg,
-                                lineColor = lineColor,
-                                prevIsEnglish = prevTopEnglish,
-                                curIsEnglish = curTopEnglish,
-                                langProgressProvider = syncedLangProgressProvider,
-                                headsignKanji = headsignKanji
-                            )
+                            if (isJrCentral315) {
+                                TrainLcdJr315SingleRowProgressView(
+                                    lcdState = lcdState,
+                                    lineColor = lineColor,
+                                    linePrefix = lineTheme.linePrefix,
+                                    prevIsEnglish = prevTopEnglish,
+                                    curIsEnglish = curTopEnglish,
+                                    langProgressProvider = syncedLangProgressProvider
+                                )
+                            } else {
+                                TrainLcdSingleRowProgressView(
+                                    lcdState = lcdState,
+                                    trainLeg = trainLeg,
+                                    lineColor = lineColor,
+                                    prevIsEnglish = prevTopEnglish,
+                                    curIsEnglish = curTopEnglish,
+                                    langProgressProvider = syncedLangProgressProvider,
+                                    headsignKanji = headsignKanji
+                                )
+                            }
                         }
                     }
                 }
@@ -4475,6 +4576,1781 @@ private fun CompactStationProgressRowLeftToRight(
                     )
                 }
             }
+        }
+    }
+}
+
+// ============================================================================
+// JR東海 315系風 車内LCDモニター（埼京線LCDの言語切替アニメーションをそのまま継承）
+// - 資料1〜3（実車315系 東海道本線 富士/富士川/由比 浜松行）準拠レイアウト
+// - ヘッダー: 上端ライン帯 ＋ 黒光沢「普通/Local」バッジ ＋ 「浜松 行 / はままつ ゆき / Bound for Hamamatsu」
+//             ＋ 右上「[3] 号車 / Car No. [3]」 ＋ 右中段 JR東海2色ナンバリング枠「CA / 08」 ＋ 下端ライン区切り帯
+// - 下段1: 8駅拡大路線図（左→右ライン矢印バー・通過済グレー・白四角停車枠・赤/青白縁シェブロン・ミニCA枠・駅直下乗換表示）
+// - 下段2: 全区間俯瞰路線バー（最大15駅＋波線省略「〜」＋終点駅、縦書き漢字＋CA-xx＋白丸ドット＋青シェブロン）
+// ============================================================================
+
+private val JR315_LCD_BG_TOP = Color(0xFFE4ECF4)
+private val JR315_LCD_BG_MID = Color(0xFFD8E3EE)
+private val JR315_LCD_BG_BOTTOM = Color(0xFFCCD9E6)
+private val JR315_INK_DARK = Color(0xFF141920)
+private val JR315_INK_DIM = Color(0xFF7B8794)
+
+private val JR_CENTRAL_LINE_PREFIXES = setOf(
+    "CA", "CB", "CC", "CD", "CE", "CF", "CG", "CH", "CI", "CJ"
+)
+
+/**
+ * 現在の乗車区間が JR東海 在来線（315系風LCD適用対象）かどうかを判定する。
+ * - JR東海の東海道本線（熱海〜豊橋）・御殿場線・身延線・飯田線・ホームライナー等で true。
+ * - 東海道新幹線・JR東日本区間（東京〜熱海の東海道線、伊東線、埼京線等）・私鉄各線は false。
+ */
+internal fun isJrCentral315LcdSection(
+    lineName: String,
+    operatorLabel: String,
+    linePrefix: String = "",
+    stopNames: List<String> = emptyList()
+): Boolean {
+    val cleanLine = lineName.trim()
+    val cleanOp = operatorLabel.trim()
+    if (cleanLine.contains("新幹線")) return false
+    if (cleanOp.contains("JR東海") || cleanOp.contains("ＪＲ東海") || cleanOp.contains("東海旅客")) {
+        return true
+    }
+    if (linePrefix.trim().uppercase() in JR_CENTRAL_LINE_PREFIXES) {
+        return true
+    }
+    if (cleanLine.contains("JR東海") || cleanLine.contains("ＪＲ東海") ||
+        cleanLine.contains("御殿場") || cleanLine.contains("身延") ||
+        cleanLine.contains("飯田線") || cleanLine.contains("ホームライナー") ||
+        cleanLine.contains("ふじかわ")
+    ) {
+        return true
+    }
+    if (cleanLine.contains("東海道") && stopNames.isNotEmpty()) {
+        val hasJrCentralOnlyStop = stopNames.any { st ->
+            val key = cleanStationKanjiKey(st)
+            key != "熱海" && stationNumberExactMap["CA"]?.containsKey(key) == true
+        }
+        if (hasJrCentralOnlyStop) return true
+    }
+    return false
+}
+
+/**
+ * JR東海315系LCD 停車中（ただいま 〇〇）の下段表示サイクル。
+ * 実車資料1・3と同様に、停車直後はまず「8駅拡大路線図（0）」を表示し、続いて乗換・構内・ホーム図へ巡回する。
+ */
+internal fun resolveJr315StoppingViewMode(
+    tickMillis: Long,
+    hasStationTransfers: Boolean,
+    isAlightTransferStation: Boolean
+): Int {
+    return when {
+        hasStationTransfers && isAlightTransferStation -> {
+            val slot = ((tickMillis % 18_500L) + 18_500L) % 18_500L
+            when {
+                slot < 6_500L -> 0
+                slot < 11_500L -> 7
+                slot < 15_000L -> 3
+                else -> 2
+            }
+        }
+        hasStationTransfers -> {
+            val slot = ((tickMillis % 15_500L) + 15_500L) % 15_500L
+            when {
+                slot < 6_500L -> 0
+                slot < 11_500L -> 7
+                else -> 2
+            }
+        }
+        isAlightTransferStation -> {
+            val slot = ((tickMillis % 14_500L) + 14_500L) % 14_500L
+            when {
+                slot < 6_500L -> 0
+                slot < 10_500L -> 3
+                else -> 2
+            }
+        }
+        else -> {
+            val slot = ((tickMillis % 11_500L) + 11_500L) % 11_500L
+            if (slot < 7_000L) 0 else 2
+        }
+    }
+}
+
+/**
+ * 駅間走行中（NEXT_STATION）の第2路線図スロット（route2）かどうかを判定し、
+ * JR東海315系で8駅拡大路線図（資料1・3）と全区間俯瞰バー（資料2）を自然に交互表示する。
+ */
+internal fun isJr315CorridorOverviewSlot(
+    tickMillis: Long,
+    hasTransferLines: Boolean,
+    hasDisruption: Boolean,
+    serviceInfoPageCount: Int
+): Boolean {
+    val visiblePages = if (hasDisruption) serviceInfoPageCount.coerceIn(1, 5) else 0
+    val serviceWindowMs = if (hasDisruption) {
+        LCD_SERVICE_INFO_PAGE_HOLD_MS * visiblePages.toLong()
+    } else {
+        4_500L
+    }
+    return if (hasTransferLines) {
+        val route1End = 6_000L
+        val transferEnd = route1End + 6_000L
+        val route2End = transferEnd + 5_000L
+        val totalCycleMs = route2End + serviceWindowMs
+        val slot = ((tickMillis % totalCycleMs) + totalCycleMs) % totalCycleMs
+        slot in transferEnd until route2End
+    } else {
+        val route1End = 6_000L
+        val serviceEnd = route1End + serviceWindowMs
+        val route2End = serviceEnd + 5_000L
+        val totalCycleMs = route2End + 5_000L
+        val slot = ((tickMillis % totalCycleMs) + totalCycleMs) % totalCycleMs
+        slot in serviceEnd until route2End
+    }
+}
+
+internal data class Jr315CorridorLayout(
+    val directStops: List<TrainLcdStopItem>,
+    val terminusStop: TrainLcdStopItem?,
+    val hasWaveBreak: Boolean
+)
+
+/**
+ * JR東海315系 全区間俯瞰バー（資料2: 富士 CA-08 〜 菊川 CA-26 〜 浜松 CA-34）の駅スロット構成を生成する。
+ * 残り駅数が maxDirectStops + 1 以下なら波線なしで全駅連続表示、超える場合は先頭 maxDirectStops 駅＋波線「〜」＋終点駅を表示する。
+ */
+internal fun buildJr315CorridorOverviewLayout(
+    allStops: List<TrainLcdStopItem>,
+    startIdx: Int,
+    maxDirectStops: Int = 15
+): Jr315CorridorLayout {
+    if (allStops.isEmpty()) return Jr315CorridorLayout(emptyList(), null, false)
+    val safeStart = startIdx.coerceIn(0, allStops.lastIndex)
+    val remaining = allStops.drop(safeStart)
+    val limit = maxDirectStops.coerceAtLeast(6)
+    return if (remaining.size <= limit + 1) {
+        Jr315CorridorLayout(
+            directStops = remaining,
+            terminusStop = null,
+            hasWaveBreak = false
+        )
+    } else {
+        Jr315CorridorLayout(
+            directStops = remaining.take(limit),
+            terminusStop = remaining.last(),
+            hasWaveBreak = true
+        )
+    }
+}
+
+/**
+ * JR東海315系公式 駅ナンバリング正方形バッジ（上部ラインカラー塗り白文字＋下部白地黒太字＋ラインカラー外枠）。
+ */
+@Composable
+private fun JrCentral315StationNumberBadge(
+    linePrefix: String,
+    stationDigits: String,
+    lineColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val latinFont = LocalLcdFonts.current.latin
+    val shape = RoundedCornerShape(2.dp)
+    Column(
+        modifier = modifier
+            .width(40.dp)
+            .height(42.dp)
+            .clip(shape)
+            .background(Color(0xFFF3F6F9))
+            .border(2.dp, lineColor, shape),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(15.dp)
+                .background(lineColor),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = linePrefix,
+                color = Color.White,
+                fontSize = 11.sp,
+                lineHeight = 11.sp,
+                fontWeight = FontWeight.Black,
+                fontFamily = latinFont,
+                maxLines = 1,
+                softWrap = false,
+                style = LocalTextStyle.current.copy(platformStyle = PlatformTextStyle(includeFontPadding = false))
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = stationDigits,
+                color = JR315_INK_DARK,
+                fontSize = 18.5.sp,
+                lineHeight = 18.5.sp,
+                fontWeight = FontWeight.Black,
+                fontFamily = latinFont,
+                maxLines = 1,
+                softWrap = false,
+                style = LocalTextStyle.current.copy(platformStyle = PlatformTextStyle(includeFontPadding = false))
+            )
+        }
+    }
+}
+
+/**
+ * JR東海315系 8駅路線図バー直上のミニ2色ナンバリング枠（例: [CA / 12]）。
+ */
+@Composable
+private fun JrCentral315MiniStationBadge(
+    linePrefix: String,
+    stationDigits: String,
+    lineColor: Color,
+    isDimmed: Boolean,
+    isAlightHighlight: Boolean
+) {
+    val latinFont = LocalLcdFonts.current.latin
+    val effectiveAccent = when {
+        isDimmed -> Color(0xFF9AA5B2)
+        isAlightHighlight -> LCD_ALIGHT_RED
+        else -> lineColor
+    }
+    val digitsColor = when {
+        isDimmed -> JR315_INK_DIM
+        isAlightHighlight -> LCD_ALIGHT_RED
+        else -> JR315_INK_DARK
+    }
+    val shape = RoundedCornerShape(1.5.dp)
+    Column(
+        modifier = Modifier
+            .width(19.dp)
+            .height(20.dp)
+            .clip(shape)
+            .background(if (isDimmed) Color(0xFFE2E8F0) else Color(0xFFF4F7FA))
+            .border(1.dp, effectiveAccent, shape),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(7.5.dp)
+                .background(effectiveAccent),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = linePrefix,
+                color = Color.White,
+                fontSize = 6.sp,
+                lineHeight = 6.sp,
+                fontWeight = FontWeight.Black,
+                fontFamily = latinFont,
+                maxLines = 1,
+                softWrap = false,
+                style = LocalTextStyle.current.copy(platformStyle = PlatformTextStyle(includeFontPadding = false))
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = stationDigits,
+                color = digitsColor,
+                fontSize = 9.sp,
+                lineHeight = 9.sp,
+                fontWeight = FontWeight.Black,
+                fontFamily = latinFont,
+                maxLines = 1,
+                softWrap = false,
+                style = LocalTextStyle.current.copy(platformStyle = PlatformTextStyle(includeFontPadding = false))
+            )
+        }
+    }
+}
+
+/**
+ * JR東海 315系風 ヘッダー部。
+ * 言語切替アニメーション（LcdLangCrossfade / LcdStationCylinderRoll）は埼京線LCDの実装を一切変更せずそのまま使用する。
+ */
+@Composable
+private fun JrCentral315LcdHeader(
+    phase: TrainLcdPhase,
+    lineColor: Color,
+    typeJp: String,
+    typeEn: String,
+    typeBadgeColor: Color,
+    headsignKanji: String,
+    headsignHiragana: String,
+    headsignRomaji: String,
+    headsignSuffixKanji: String,
+    headsignSuffixHira: String,
+    targetStop: TrainLcdStopItem,
+    transferStructure: StationTransferStructureInfo,
+    displayCarNo: Int,
+    headerBadgePrefix: String,
+    headerBadgeColor: Color,
+    headerStationDigits: String,
+    isTargetTrainTerminus: Boolean,
+    hideTopTypeAndDest: Boolean,
+    prevLangMode: TrainLcdLangMode,
+    activeLangMode: TrainLcdLangMode,
+    prevTopEnglish: Boolean,
+    curTopEnglish: Boolean,
+    syncedLangProgressProvider: () -> Float
+) {
+    val lcdFonts = LocalLcdFonts.current
+    val isTransferMode = (phase == TrainLcdPhase.STATION_TRANSFER)
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // 1. 画面最上端の細いJR東海ラインカラー帯（資料1〜3準拠）
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.5.dp)
+                .background(lineColor)
+        )
+
+        // 2. ヘッダー本体（淡いブルーグレー液晶地）
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(94.dp)
+                .clipToBounds()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to JR315_LCD_BG_TOP,
+                        1.0f to JR315_LCD_BG_MID
+                    )
+                )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 3.dp)
+            ) {
+                // 上段: 種別バッジ ＋ 行先（右上の号車領域を空ける）
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(26.dp)
+                        .padding(end = 70.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (!hideTopTypeAndDest || isTransferMode) {
+                        val effectiveBadgeColor = if (isTransferMode) {
+                            transferStructure.toLineColor
+                        } else {
+                            typeBadgeColor
+                        }
+                        // 黒光沢ベベル種別バッジ（普通 / Local 等）— 枠固定・内部テキストのみ埼京線同一クロスフェード
+                        Box(
+                            modifier = Modifier
+                                .height(24.dp)
+                                .width(78.dp)
+                                .clip(RoundedCornerShape(3.5.dp))
+                                .background(
+                                    Brush.verticalGradient(
+                                        0.0f to lightenColor(effectiveBadgeColor, 0.28f),
+                                        0.45f to effectiveBadgeColor,
+                                        0.52f to darkenColor(effectiveBadgeColor, 0.14f),
+                                        1.0f to darkenColor(effectiveBadgeColor, 0.34f)
+                                    )
+                                )
+                                .border(0.9.dp, Color(0xFF0E1218), RoundedCornerShape(3.5.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .fillMaxHeight(0.45f)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color.White.copy(alpha = 0.28f),
+                                                Color.White.copy(alpha = 0.04f)
+                                            )
+                                        )
+                                    )
+                            )
+                            LcdLangCrossfade(
+                                previousState = prevTopEnglish,
+                                currentState = curTopEnglish,
+                                progressProvider = syncedLangProgressProvider,
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxSize()
+                            ) { isEn ->
+                                val badgeText = if (isTransferMode) {
+                                    if (isEn) "Transfer" else "乗換案内"
+                                } else {
+                                    if (isEn) typeEn else typeJp
+                                }
+                                val badgeScaleX = if (badgeText.length >= 11) 0.80f else 1f
+                                val spacedKanji = if (!isEn && badgeText.length == 2) 3.5.sp else 0.sp
+                                Text(
+                                    text = badgeText,
+                                    color = Color.White,
+                                    fontSize = when {
+                                        badgeText.length >= 13 -> 9.5.sp
+                                        badgeText.length >= 9 -> 11.sp
+                                        badgeText.length >= 5 -> 12.5.sp
+                                        else -> 14.5.sp
+                                    },
+                                    letterSpacing = spacedKanji,
+                                    fontWeight = FontWeight.Black,
+                                    fontFamily = if (isEn) lcdFonts.latin else lcdFonts.jp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    style = LocalTextStyle.current.copy(
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        textGeometricTransform = TextGeometricTransform(scaleX = badgeScaleX)
+                                    )
+                                )
+                            }
+                        }
+
+                        // 行先表示: 漢字「浜松 行」 / 英語「Bound for Hamamatsu」 / ひらがな「はままつ ゆき」（資料1〜3準拠）
+                        LcdLangCrossfade(
+                            previousState = prevLangMode,
+                            currentState = activeLangMode,
+                            progressProvider = syncedLangProgressProvider,
+                            contentAlignment = Alignment.CenterStart,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        ) { destLang ->
+                            if (isTransferMode) {
+                                val trTitle = if (destLang == TrainLcdLangMode.ENGLISH) {
+                                    "${transferStructure.toLineEn} (${transferStructure.toPlatformEn})"
+                                } else {
+                                    "${transferStructure.toLineName} (${transferStructure.toPlatformJp})"
+                                }
+                                Text(
+                                    text = trTitle,
+                                    color = JR315_INK_DARK,
+                                    fontSize = if (trTitle.length >= 16) 12.sp else 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = LocalTextStyle.current.copy(
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        textGeometricTransform = TextGeometricTransform(
+                                            scaleX = if (trTitle.length >= 16) 0.86f else 0.96f
+                                        )
+                                    )
+                                )
+                            } else {
+                                when (destLang) {
+                                    TrainLcdLangMode.ENGLISH -> {
+                                        val engFull = "Bound for $headsignRomaji"
+                                        val engSp = when {
+                                            engFull.length >= 24 -> 12.5.sp
+                                            engFull.length >= 19 -> 13.8.sp
+                                            else -> 15.2.sp
+                                        }
+                                        val engScaleX = when {
+                                            engFull.length >= 22 -> 0.84f
+                                            engFull.length >= 17 -> 0.92f
+                                            else -> 1f
+                                        }
+                                        Text(
+                                            text = engFull,
+                                            color = JR315_INK_DARK,
+                                            fontSize = engSp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = lcdFonts.latin,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            style = LocalTextStyle.current.copy(
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                textGeometricTransform = TextGeometricTransform(scaleX = engScaleX)
+                                            )
+                                        )
+                                    }
+                                    TrainLcdLangMode.HIRAGANA -> {
+                                        val hiraFull = "$headsignHiragana $headsignSuffixHira"
+                                        val hiraSp = when {
+                                            hiraFull.length >= 11 -> 13.sp
+                                            hiraFull.length >= 9 -> 14.5.sp
+                                            else -> 15.5.sp
+                                        }
+                                        val hiraScaleX = if (hiraFull.length >= 10) 0.88f else 1f
+                                        Text(
+                                            text = hiraFull,
+                                            color = JR315_INK_DARK,
+                                            fontSize = hiraSp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            style = LocalTextStyle.current.copy(
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                textGeometricTransform = TextGeometricTransform(scaleX = hiraScaleX)
+                                            )
+                                        )
+                                    }
+                                    TrainLcdLangMode.KANJI -> {
+                                        val kanjiFull = "$headsignKanji $headsignSuffixKanji"
+                                        val kanjiSp = when {
+                                            headsignKanji.length >= 7 -> 13.5.sp
+                                            headsignKanji.length >= 5 -> 15.sp
+                                            else -> 16.5.sp
+                                        }
+                                        val kanjiScaleX = if (headsignKanji.length >= 6) 0.88f else 1f
+                                        Text(
+                                            text = kanjiFull,
+                                            color = JR315_INK_DARK,
+                                            fontSize = kanjiSp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            style = LocalTextStyle.current.copy(
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                textGeometricTransform = TextGeometricTransform(scaleX = kanjiScaleX)
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 中段: 状態ラベル（「ただいま」「次は」「Next」） ＋ 特大駅名（埼京線同一ロールアニメ） ＋ 右側 JR東海2色ナンバリング枠
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(end = 34.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val statusBoxWidth = if (isTargetTrainTerminus && (phase == TrainLcdPhase.NEXT_STATION || phase == TrainLcdPhase.ARRIVING_AT)) {
+                        64.dp
+                    } else {
+                        62.dp
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(statusBoxWidth)
+                            .fillMaxHeight()
+                            .padding(bottom = 4.dp),
+                        contentAlignment = Alignment.BottomStart
+                    ) {
+                        val prevStatusText = resolveLcdStatusLabel(phase, prevLangMode, isTargetTrainTerminus)
+                        val curStatusText = resolveLcdStatusLabel(phase, activeLangMode, isTargetTrainTerminus)
+                        LcdLangCrossfade(
+                            previousState = prevStatusText,
+                            currentState = curStatusText,
+                            progressProvider = syncedLangProgressProvider,
+                            contentAlignment = Alignment.BottomStart,
+                            modifier = Modifier.fillMaxSize()
+                        ) { statusText ->
+                            val curLg = if (statusText == curStatusText) activeLangMode else prevLangMode
+                            val isMultiLine = statusText.contains("\n")
+                            val maxLineLen = if (isMultiLine) {
+                                statusText.split('\n').maxOfOrNull { it.length } ?: statusText.length
+                            } else {
+                                statusText.length
+                            }
+                            val statusFontSize = when {
+                                isMultiLine && curLg == TrainLcdLangMode.KANJI && maxLineLen <= 2 -> 14.5.sp
+                                isMultiLine && curLg == TrainLcdLangMode.KANJI && maxLineLen <= 4 -> 13.sp
+                                isMultiLine && curLg == TrainLcdLangMode.HIRAGANA -> 10.5.sp
+                                isMultiLine -> 10.sp
+                                statusText.length >= 10 -> 10.5.sp
+                                statusText.length >= 7 -> 9.5.sp
+                                statusText.length == 5 -> 11.5.sp
+                                statusText.length == 4 -> 13.5.sp
+                                statusText.length == 3 -> 16.sp
+                                else -> 17.5.sp
+                            }
+                            val statusLineHeight = when {
+                                isMultiLine && curLg == TrainLcdLangMode.KANJI && maxLineLen <= 2 -> 16.5.sp
+                                isMultiLine && curLg == TrainLcdLangMode.KANJI -> 15.sp
+                                isMultiLine && curLg == TrainLcdLangMode.HIRAGANA -> 12.5.sp
+                                else -> 12.sp
+                            }
+                            val statusScaleX = when {
+                                isMultiLine && curLg == TrainLcdLangMode.HIRAGANA && maxLineLen >= 5 -> 0.90f
+                                isMultiLine && curLg == TrainLcdLangMode.ENGLISH && maxLineLen >= 10 -> 0.88f
+                                !isMultiLine && statusText.length >= 7 -> 0.86f
+                                !isMultiLine && statusText.length == 5 -> 0.94f
+                                else -> 1f
+                            }
+                            Text(
+                                text = statusText,
+                                color = JR315_INK_DARK,
+                                fontSize = statusFontSize,
+                                lineHeight = statusLineHeight,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = if (curLg == TrainLcdLangMode.ENGLISH) lcdFonts.latin else lcdFonts.jp,
+                                softWrap = false,
+                                style = LocalTextStyle.current.copy(
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    textGeometricTransform = TextGeometricTransform(scaleX = statusScaleX)
+                                )
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.width(4.dp))
+
+                    // 中央: 特大駅名（埼京線と完全に同一の LcdStationCylinderRoll を使用）
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .padding(horizontal = 2.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val availWidthDp = (maxWidth.value - 6f).coerceAtLeast(112f)
+                        val stationTextColor = if (targetStop.isAlightStation) LCD_ALIGHT_RED else JR315_INK_DARK
+
+                        LcdStationCylinderRoll(
+                            previousState = prevLangMode,
+                            currentState = activeLangMode,
+                            progressProvider = syncedLangProgressProvider,
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.fillMaxSize()
+                        ) { curLang ->
+                            if (phase == TrainLcdPhase.BEFORE_DEPARTURE) {
+                                when (curLang) {
+                                    TrainLcdLangMode.KANJI -> {
+                                        val (mainSp, scaleX, spacingSp) = computeFittedMainHeaderStyle(
+                                            text = headsignKanji,
+                                            isFullWidth = true,
+                                            availWidthDp = availWidthDp - 24f,
+                                            maxSp = 42f
+                                        )
+                                        Row(verticalAlignment = Alignment.Bottom) {
+                                            Text(
+                                                text = headsignKanji,
+                                                color = JR315_INK_DARK,
+                                                fontSize = mainSp.sp,
+                                                fontWeight = FontWeight.Black,
+                                                letterSpacing = spacingSp.sp,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                style = LocalTextStyle.current.copy(
+                                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                    textGeometricTransform = TextGeometricTransform(scaleX = scaleX)
+                                                )
+                                            )
+                                            Spacer(Modifier.width(3.dp))
+                                            Text(
+                                                text = headsignSuffixKanji,
+                                                color = JR315_INK_DARK,
+                                                fontSize = (mainSp * 0.56f).coerceIn(14f, 21f).sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                modifier = Modifier.padding(bottom = 2.dp),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                style = LocalTextStyle.current.copy(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                                            )
+                                        }
+                                    }
+                                    TrainLcdLangMode.ENGLISH -> {
+                                        val (engSp, scaleX, _) = computeFittedMainHeaderStyle(
+                                            text = headsignRomaji,
+                                            isFullWidth = false,
+                                            availWidthDp = availWidthDp,
+                                            maxSp = 38f
+                                        )
+                                        Text(
+                                            text = headsignRomaji,
+                                            color = JR315_INK_DARK,
+                                            fontSize = engSp.sp,
+                                            fontWeight = FontWeight.Black,
+                                            fontFamily = lcdFonts.latin,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            style = LocalTextStyle.current.copy(
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                textGeometricTransform = TextGeometricTransform(scaleX = scaleX)
+                                            )
+                                        )
+                                    }
+                                    TrainLcdLangMode.HIRAGANA -> {
+                                        val (hiraSp, scaleX, spacingSp) = computeFittedMainHeaderStyle(
+                                            text = headsignHiragana,
+                                            isFullWidth = true,
+                                            isHiragana = true,
+                                            availWidthDp = availWidthDp - 30f,
+                                            maxSp = 37f
+                                        )
+                                        Row(verticalAlignment = Alignment.Bottom) {
+                                            Text(
+                                                text = headsignHiragana,
+                                                color = JR315_INK_DARK,
+                                                fontSize = hiraSp.sp,
+                                                fontWeight = FontWeight.Black,
+                                                letterSpacing = spacingSp.sp,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                style = LocalTextStyle.current.copy(
+                                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                    textGeometricTransform = TextGeometricTransform(scaleX = scaleX)
+                                                )
+                                            )
+                                            Spacer(Modifier.width(2.dp))
+                                            Text(
+                                                text = headsignSuffixHira,
+                                                color = JR315_INK_DARK,
+                                                fontSize = (hiraSp * 0.56f).coerceIn(13f, 18f).sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                modifier = Modifier.padding(bottom = 2.dp),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                style = LocalTextStyle.current.copy(
+                                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                    textGeometricTransform = TextGeometricTransform(scaleX = scaleX)
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                when (curLang) {
+                                    TrainLcdLangMode.KANJI -> {
+                                        val stKanji = targetStop.kanji
+                                        val (mainSp, scaleX, spacingSp) = computeFittedMainHeaderStyle(
+                                            text = stKanji,
+                                            isFullWidth = true,
+                                            availWidthDp = availWidthDp,
+                                            maxSp = 43f
+                                        )
+                                        // 資料3「由 比」のように2文字駅はゆったり広めに文字間をとる
+                                        val jr315Spacing = if (stKanji.length == 2 && scaleX == 1f) (spacingSp + 5f) else spacingSp
+                                        Text(
+                                            text = stKanji,
+                                            color = stationTextColor,
+                                            fontSize = mainSp.sp,
+                                            fontWeight = FontWeight.Black,
+                                            letterSpacing = jr315Spacing.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            style = LocalTextStyle.current.copy(
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                textGeometricTransform = TextGeometricTransform(scaleX = scaleX)
+                                            )
+                                        )
+                                    }
+                                    TrainLcdLangMode.ENGLISH -> {
+                                        val stRomaji = targetStop.romaji
+                                        val (engSp, scaleX, _) = computeFittedMainHeaderStyle(
+                                            text = stRomaji,
+                                            isFullWidth = false,
+                                            availWidthDp = availWidthDp,
+                                            maxSp = 38f
+                                        )
+                                        Text(
+                                            text = stRomaji,
+                                            color = stationTextColor,
+                                            fontSize = engSp.sp,
+                                            fontWeight = FontWeight.Black,
+                                            fontFamily = lcdFonts.latin,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            style = LocalTextStyle.current.copy(
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                textGeometricTransform = TextGeometricTransform(scaleX = scaleX)
+                                            )
+                                        )
+                                    }
+                                    TrainLcdLangMode.HIRAGANA -> {
+                                        val stHira = targetStop.hiragana
+                                        val (hiraSp, scaleX, spacingSp) = computeFittedMainHeaderStyle(
+                                            text = stHira,
+                                            isFullWidth = true,
+                                            isHiragana = true,
+                                            availWidthDp = availWidthDp,
+                                            maxSp = 38f
+                                        )
+                                        val jr315Spacing = if (stHira.length == 2 && scaleX == 1f) (spacingSp + 6f) else spacingSp
+                                        Text(
+                                            text = stHira,
+                                            color = stationTextColor,
+                                            fontSize = hiraSp.sp,
+                                            fontWeight = FontWeight.Black,
+                                            letterSpacing = jr315Spacing.sp,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            style = LocalTextStyle.current.copy(
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                textGeometricTransform = TextGeometricTransform(scaleX = scaleX)
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.width(6.dp))
+
+                    // 右側: JR東海2色駅ナンバリング正方形バッジ（CA / 08, CA / 09, CA / 12 — 資料1〜3準拠）
+                    if (headerBadgePrefix.isNotBlank() && headerStationDigits.isNotBlank()) {
+                        JrCentral315StationNumberBadge(
+                            linePrefix = headerBadgePrefix,
+                            stationDigits = headerStationDigits,
+                            lineColor = headerBadgeColor
+                        )
+                    } else {
+                        Spacer(Modifier.width(40.dp))
+                    }
+                }
+            }
+
+            // 右上: 号車番号バッジ（日本語: 黒角丸正方形「3」の下に「号車」 / 英語: 左に「Car No.」＋黒角丸正方形「3」）
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 4.dp, end = 6.dp)
+                    .width(72.dp)
+                    .height(38.dp),
+                contentAlignment = Alignment.TopEnd
+            ) {
+                LcdLangCrossfade(
+                    previousState = prevTopEnglish,
+                    currentState = curTopEnglish,
+                    progressProvider = syncedLangProgressProvider,
+                    contentAlignment = Alignment.TopEnd,
+                    modifier = Modifier.fillMaxSize()
+                ) { isEn ->
+                    val carSquareBox: @Composable () -> Unit = {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 25.dp, height = 24.dp)
+                                .clip(RoundedCornerShape(3.5.dp))
+                                .background(
+                                    Brush.verticalGradient(
+                                        0.0f to Color(0xFF47505C),
+                                        0.48f to Color(0xFF232933),
+                                        1.0f to Color(0xFF0E1218)
+                                    )
+                                )
+                                .border(0.8.dp, Color(0xFF64748B), RoundedCornerShape(3.5.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "$displayCarNo",
+                                color = Color.White,
+                                fontSize = 16.5.sp,
+                                fontWeight = FontWeight.Black,
+                                fontFamily = lcdFonts.latin,
+                                maxLines = 1,
+                                softWrap = false,
+                                style = LocalTextStyle.current.copy(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                            )
+                        }
+                    }
+                    if (isEn) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = "Car No.",
+                                color = JR315_INK_DARK,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = lcdFonts.latin,
+                                maxLines = 1,
+                                softWrap = false,
+                                style = LocalTextStyle.current.copy(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                            )
+                            carSquareBox()
+                        }
+                    } else {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(1.5.dp)
+                        ) {
+                            carSquareBox()
+                            Text(
+                                text = "号車",
+                                color = JR315_INK_DARK,
+                                fontSize = 8.5.sp,
+                                lineHeight = 8.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                style = LocalTextStyle.current.copy(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. ヘッダーと下段を分けるJR東海ラインカラー区切り帯（資料1〜3準拠）
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.8.dp)
+                .background(lineColor)
+        )
+    }
+}
+
+/**
+ * JR東海 315系風 下段ビュー1: 8駅拡大路線図（資料1・3準拠）
+ * - 左→右進行のラインカラー矢印バー、通過済グレー帯、白四角停車枠、赤/青白縁シェブロン現在地
+ * - 各駅直上のミニ2色ナンバリング枠 [CA/12] 〜 [CA/19] ＋ 縦書き漢字 ⇔ 斜め英語（埼京線同一クロスフェード）
+ * - 乗換駅直下のコンパクト乗換表示（例: 静岡直下の「新幹線」、富士直下の「[CC] 身延線 / Minobu Line」）
+ */
+@Composable
+private fun TrainLcdJr315SingleRowProgressView(
+    lcdState: TrainLcdResolvedState,
+    lineColor: Color,
+    linePrefix: String,
+    prevIsEnglish: Boolean,
+    curIsEnglish: Boolean,
+    langProgressProvider: () -> Float
+) {
+    val rawStartIdx = lcdState.prevStopIndex.coerceIn(0, (lcdState.allStops.size - 1).coerceAtLeast(0))
+    val spanToTarget = (lcdState.targetStopIndex - rawStartIdx).coerceAtLeast(1)
+
+    val rawTrainOffsetInSpan: Float = when (lcdState.phase) {
+        TrainLcdPhase.BEFORE_DEPARTURE, TrainLcdPhase.STOPPING_AT, TrainLcdPhase.STATION_TRANSFER -> 0f
+        TrainLcdPhase.ARRIVING_AT -> (spanToTarget - 0.28f).coerceAtLeast(0.68f)
+        TrainLcdPhase.NEXT_STATION -> {
+            val baseFrac = lcdState.segmentProgress.coerceIn(0.22f, 0.78f)
+            (spanToTarget * baseFrac).coerceIn(0.42f, (spanToTarget - 0.30f).coerceAtLeast(0.48f))
+        }
+    }
+
+    val startIdx = when {
+        lcdState.phase == TrainLcdPhase.BEFORE_DEPARTURE || lcdState.phase == TrainLcdPhase.STOPPING_AT || lcdState.phase == TrainLcdPhase.STATION_TRANSFER -> rawStartIdx
+        spanToTarget > 7 -> {
+            val followShift = (rawTrainOffsetInSpan - 1.2f).roundToInt().coerceIn(0, spanToTarget - 2)
+            (rawStartIdx + followShift).coerceIn(0, (lcdState.allStops.size - 2).coerceAtLeast(0))
+        }
+        spanToTarget >= 4 && rawTrainOffsetInSpan >= 2.15f -> {
+            val passSlide = (rawTrainOffsetInSpan - 1.35f).toInt().coerceIn(0, spanToTarget - 2)
+            (rawStartIdx + passSlide).coerceIn(0, (lcdState.allStops.size - 2).coerceAtLeast(0))
+        }
+        else -> rawStartIdx
+    }
+
+    val windowStops = lcdState.allStops.drop(startIdx).take(8)
+    val windowShift = (startIdx - rawStartIdx).coerceAtLeast(0)
+    val targetSlotFromLeft = (lcdState.targetStopIndex - startIdx).coerceIn(1, 7)
+
+    val currentTrainSlotPos: Float = when (lcdState.phase) {
+        TrainLcdPhase.BEFORE_DEPARTURE, TrainLcdPhase.STOPPING_AT, TrainLcdPhase.STATION_TRANSFER -> 0f
+        TrainLcdPhase.ARRIVING_AT -> (targetSlotFromLeft - 0.28f).coerceAtLeast(0.68f)
+        TrainLcdPhase.NEXT_STATION -> {
+            (rawTrainOffsetInSpan - windowShift.toFloat()).coerceIn(0.42f, (targetSlotFromLeft - 0.28f).coerceAtLeast(0.46f))
+        }
+    }
+
+    val lcdFonts = LocalLcdFonts.current
+    val (jpStationAlpha, enStationAlpha) = computeSyncedJpEnAlphas(
+        prevIsEnglish = prevIsEnglish,
+        curIsEnglish = curIsEnglish,
+        progress = langProgressProvider()
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(192.dp)
+            .background(
+                Brush.verticalGradient(
+                    0.0f to JR315_LCD_BG_TOP,
+                    0.55f to JR315_LCD_BG_MID,
+                    1.0f to JR315_LCD_BG_BOTTOM
+                )
+            )
+            .padding(top = 8.dp, bottom = 6.dp)
+    ) {
+        // 1. 駅名（縦書き漢字 ⇔ 斜め英語）＋ バー直上のミニ2色ナンバリング枠
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .padding(start = 10.dp, end = 22.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                for (slotIdx in 0 until 8) {
+                    val stop = windowStops.getOrNull(slotIdx)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        if (stop != null) {
+                            val isAlreadyPassed = (lcdState.phase == TrainLcdPhase.NEXT_STATION || lcdState.phase == TrainLcdPhase.ARRIVING_AT) &&
+                                (slotIdx == 0 || slotIdx.toFloat() < currentTrainSlotPos)
+                            val isDimmed = stop.isPassStation || isAlreadyPassed
+                            val isAlightHighlight = stop.isAlightStation && !stop.isPassStation && !isAlreadyPassed
+                            val textColor = when {
+                                stop.isPassStation -> Color(0xFF93A0AE)
+                                isAlreadyPassed -> JR315_INK_DIM
+                                isAlightHighlight -> LCD_ALIGHT_RED
+                                else -> JR315_INK_DARK
+                            }
+
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Bottom,
+                                modifier = Modifier.fillMaxHeight()
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth(),
+                                    contentAlignment = Alignment.BottomCenter
+                                ) {
+                                    // 日本語縦書きレイヤー（資料3「由比〜用宗」準拠）
+                                    if (jpStationAlpha > 0.005f) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer { alpha = jpStationAlpha },
+                                            contentAlignment = Alignment.BottomCenter
+                                        ) {
+                                            VerticalJapaneseStationName(
+                                                name = stop.kanji,
+                                                color = textColor,
+                                                isHighlighted = isAlightHighlight,
+                                                isDimmed = isDimmed,
+                                                lineColor = lineColor,
+                                                modifier = Modifier.padding(bottom = 3.dp)
+                                            )
+                                        }
+                                    }
+
+                                    // 英語斜め表記レイヤー（資料1「Fuji〜Kusanagi」準拠）
+                                    run {
+                                        val isRightEdgeSlot = slotIdx >= 6
+                                        val formattedRomaji = remember(stop.romaji, isRightEdgeSlot) {
+                                            when {
+                                                stop.romaji.contains("-") && (stop.romaji.length >= 11 || (isRightEdgeSlot && stop.romaji.length >= 8)) ->
+                                                    stop.romaji.replaceFirst("-", "-\n")
+                                                stop.romaji.contains(" ") && stop.romaji.length >= 10 ->
+                                                    stop.romaji.replaceFirst(" ", "\n")
+                                                else -> stop.romaji
+                                            }
+                                        }
+                                        val maxLineLen = remember(formattedRomaji) {
+                                            formattedRomaji.split("\n").maxOfOrNull { it.length } ?: formattedRomaji.length
+                                        }
+                                        val diagSp = when {
+                                            isRightEdgeSlot && maxLineLen >= 10 -> 9.2.sp
+                                            maxLineLen >= 13 -> 9.5.sp
+                                            maxLineLen >= 10 -> 10.5.sp
+                                            else -> 11.5.sp
+                                        }
+                                        val diagScaleX = when {
+                                            maxLineLen >= 12 -> 0.86f
+                                            maxLineLen >= 9 -> 0.92f
+                                            else -> 1f
+                                        }
+                                        val rotAngle = if (slotIdx == 7) -68f else -60f
+                                        val xOff = if (slotIdx == 7) (-2).dp else 2.dp
+
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(bottom = 3.dp),
+                                            contentAlignment = Alignment.BottomCenter
+                                        ) {
+                                            Text(
+                                                text = formattedRomaji,
+                                                color = textColor.copy(alpha = textColor.alpha * enStationAlpha),
+                                                fontSize = diagSp,
+                                                lineHeight = (diagSp.value + 0.5f).sp,
+                                                fontWeight = if (isDimmed) FontWeight.Bold else FontWeight.Black,
+                                                fontFamily = lcdFonts.latin,
+                                                maxLines = 2,
+                                                softWrap = false,
+                                                modifier = Modifier
+                                                    .wrapContentWidth(unbounded = true, align = Alignment.Start)
+                                                    .offset(x = xOff, y = (-3).dp)
+                                                    .graphicsLayer {
+                                                        transformOrigin = TransformOrigin(0f, 0.85f)
+                                                        rotationZ = rotAngle
+                                                    },
+                                                style = LocalTextStyle.current.copy(
+                                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                    textGeometricTransform = TextGeometricTransform(scaleX = diagScaleX)
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // ミニJR東海2色ナンバリング枠（例: [CA / 12]）
+                                if (stop.stationNumberCode.isNotBlank() && stop.stationNumberDigits.isNotBlank()) {
+                                    val stopPrefix = stop.stationNumberCode.substringBefore("-", linePrefix)
+                                    val stopColor = resolvePrefixOverrideBadgeColor(stopPrefix, lineColor)
+                                    JrCentral315MiniStationBadge(
+                                        linePrefix = stopPrefix,
+                                        stationDigits = stop.stationNumberDigits,
+                                        lineColor = stopColor,
+                                        isDimmed = isDimmed,
+                                        isAlightHighlight = isAlightHighlight
+                                    )
+                                } else {
+                                    Spacer(Modifier.height(4.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(3.dp))
+
+        // 2. JR東海315系 左→右 ラインカラー進行バー（通過済グレー帯 ＋ 白四角停車枠 ＋ 赤/青白縁シェブロン）
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(25.dp)
+                .padding(end = 8.dp)
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val arrowTipW = 14.dp.toPx()
+                val contentStart = 10.dp.toPx()
+                val contentEnd = w - 14.dp.toPx()
+                val slotW = (contentEnd - contentStart) / 8f
+                val slot0CenterX = contentStart + slotW * 0.5f
+
+                val barPath = Path().apply {
+                    moveTo(0f, 0f)
+                    lineTo(w - arrowTipW, 0f)
+                    lineTo(w, h / 2f)
+                    lineTo(w - arrowTipW, h)
+                    lineTo(0f, h)
+                    close()
+                }
+
+                val barBrush = Brush.verticalGradient(
+                    0.0f to lightenColor(lineColor, 0.10f),
+                    0.45f to lineColor,
+                    1.0f to darkenColor(lineColor, 0.16f)
+                )
+                drawPath(barPath, brush = barBrush)
+
+                // 現在位置より左側（通過済・後方区間）をメタリックグレーで塗りつぶし（資料3「由比」左側のグレー帯準拠）
+                val splitX = (slot0CenterX + slotW * currentTrainSlotPos).coerceIn(0f, w - arrowTipW)
+                if (splitX > 0f) {
+                    val grayBrush = Brush.verticalGradient(
+                        0.0f to Color(0xFFA8B2BD),
+                        0.45f to Color(0xFF848F9C),
+                        1.0f to Color(0xFF636D79)
+                    )
+                    drawRect(
+                        brush = grayBrush,
+                        topLeft = Offset(0f, 0f),
+                        size = Size(splitX, h)
+                    )
+                }
+
+                drawPath(
+                    barPath,
+                    color = darkenColor(lineColor, 0.35f).copy(alpha = 0.65f),
+                    style = Stroke(width = 0.8.dp.toPx())
+                )
+            }
+
+            // 停車駅の白四角枠（通過駅は小ドット）
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 10.dp, end = 14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    for (slotIdx in 0 until 8) {
+                        val stop = windowStops.getOrNull(slotIdx)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (stop != null) {
+                                val isCurrentStoppedSlot = slotIdx == 0 && (
+                                    lcdState.phase == TrainLcdPhase.STOPPING_AT ||
+                                        lcdState.phase == TrainLcdPhase.BEFORE_DEPARTURE ||
+                                        lcdState.phase == TrainLcdPhase.STATION_TRANSFER
+                                    )
+                                val isAhead = slotIdx.toFloat() >= currentTrainSlotPos && !isCurrentStoppedSlot
+                                if (isAhead) {
+                                    if (stop.isPassStation) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(4.5.dp)
+                                                .background(Color.White.copy(alpha = 0.55f), CircleShape)
+                                        )
+                                    } else {
+                                        val sqShape = RoundedCornerShape(1.5.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .width(22.dp)
+                                                .height(15.dp)
+                                                .clip(sqShape)
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        0.0f to Color(0xFFF3F6FA),
+                                                        0.55f to Color(0xFFE1E8F0),
+                                                        1.0f to Color(0xFFCBD5E1)
+                                                    )
+                                                )
+                                                .border(
+                                                    width = if (stop.isAlightStation) 1.5.dp else 0.7.dp,
+                                                    color = if (stop.isAlightStation) LCD_ALIGHT_RED else Color(0xFF64748B).copy(alpha = 0.45f),
+                                                    shape = sqShape
+                                                )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 現在地シェブロン（停車中・到着直前: 赤白縁 `>` [資料3準拠] / 駅間走行中: 青白縁 `>` [資料1・2準拠]）
+                Jr315BarChevronOverlay(
+                    currentSlotPos = currentTrainSlotPos,
+                    totalSlots = 8,
+                    isStoppedOrArriving = lcdState.phase == TrainLcdPhase.STOPPING_AT ||
+                        lcdState.phase == TrainLcdPhase.BEFORE_DEPARTURE ||
+                        lcdState.phase == TrainLcdPhase.ARRIVING_AT,
+                    batterySaverMode = NavigationState.batterySaverMode,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        // 3. バー直下のコンパクト乗換路線表示（資料3: 静岡直下の「新幹線」 / 資料1: Fuji直下の「[CC] Minobu Line」）
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(24.dp)
+                .padding(start = 10.dp, end = 22.dp),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                var lastRenderedTransferSlot = -2
+                for (slotIdx in 0 until 8) {
+                    val stop = windowStops.getOrNull(slotIdx)
+                    val primaryTransfer = remember(stop?.kanji, stop?.transferLines) {
+                        val list = stop?.transferLines.orEmpty()
+                        list.firstOrNull { it.nameJp.contains("新幹線") }
+                            ?: list.firstOrNull { it.prefix.isNotBlank() }
+                            ?: list.firstOrNull()
+                    }
+                    val canRenderHere = primaryTransfer != null && (slotIdx - lastRenderedTransferSlot >= 2)
+                    if (canRenderHere) lastRenderedTransferSlot = slotIdx
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .padding(top = 3.dp),
+                        contentAlignment = when (slotIdx) {
+                            0 -> Alignment.TopStart
+                            7 -> Alignment.TopEnd
+                            else -> Alignment.TopCenter
+                        }
+                    ) {
+                        if (canRenderHere) {
+                            val transferBadge = primaryTransfer!!
+                            val isShinkansen = transferBadge.nameJp.contains("新幹線")
+                            Row(
+                                modifier = Modifier.wrapContentWidth(
+                                    unbounded = true,
+                                    align = when (slotIdx) {
+                                        0 -> Alignment.Start
+                                        7 -> Alignment.End
+                                        else -> Alignment.CenterHorizontally
+                                    }
+                                ),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.5.dp)
+                            ) {
+                                if (isShinkansen) {
+                                    // 資料3の「静岡」直下にある青い新幹線ピクトグラム枠
+                                    Box(
+                                        modifier = Modifier
+                                            .size(11.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(Color(0xFF0072BC)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Canvas(modifier = Modifier.size(7.dp)) {
+                                            val p = Path().apply {
+                                                moveTo(size.width * 0.15f, size.height * 0.78f)
+                                                lineTo(size.width * 0.30f, size.height * 0.25f)
+                                                lineTo(size.width * 0.70f, size.height * 0.25f)
+                                                lineTo(size.width * 0.85f, size.height * 0.78f)
+                                                close()
+                                            }
+                                            drawPath(p, color = Color.White)
+                                        }
+                                    }
+                                } else if (transferBadge.prefix.isNotBlank()) {
+                                    // 資料1の「Fuji」直下にある小型路線記号枠（[CC] 等）
+                                    Box(
+                                        modifier = Modifier
+                                            .height(11.dp)
+                                            .widthIn(min = 12.dp)
+                                            .clip(RoundedCornerShape(1.5.dp))
+                                            .background(transferBadge.color)
+                                            .padding(horizontal = 2.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = transferBadge.prefix,
+                                            color = Color.White,
+                                            fontSize = 6.5.sp,
+                                            lineHeight = 6.5.sp,
+                                            fontWeight = FontWeight.Black,
+                                            fontFamily = lcdFonts.latin,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            style = LocalTextStyle.current.copy(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                                        )
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(RoundedCornerShape(1.5.dp))
+                                            .background(transferBadge.color)
+                                    )
+                                }
+
+                                LcdLangCrossfade(
+                                    previousState = prevIsEnglish,
+                                    currentState = curIsEnglish,
+                                    progressProvider = langProgressProvider,
+                                    contentAlignment = Alignment.CenterStart
+                                ) { isEn ->
+                                    val label = if (isShinkansen) {
+                                        if (isEn) "Shinkansen" else "新幹線"
+                                    } else {
+                                        if (isEn) transferBadge.nameEn.substringBefore(" (") else transferBadge.nameJp.substringBefore("（")
+                                    }
+                                    Text(
+                                        text = label,
+                                        color = JR315_INK_DARK,
+                                        fontSize = 8.5.sp,
+                                        lineHeight = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = if (isEn) lcdFonts.latin else lcdFonts.jp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        style = LocalTextStyle.current.copy(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * JR東海315系 8駅路線図バー上の現在地シェブロン `>`（白縁付き赤/青シェブロン）。
+ */
+@Composable
+private fun Jr315BarChevronOverlay(
+    currentSlotPos: Float,
+    totalSlots: Int,
+    isStoppedOrArriving: Boolean,
+    batterySaverMode: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val pulseAlpha = if (batterySaverMode) {
+        1f
+    } else {
+        val transition = rememberInfiniteTransition(label = "jr315ChevronPulse")
+        transition.animateFloat(
+            initialValue = 0.84f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 750, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "jr315ChevronAlpha"
+        ).value
+    }
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val slotW = w / totalSlots.toFloat().coerceAtLeast(1f)
+        val cx = (slotW * (currentSlotPos + 0.5f)).coerceIn(slotW * 0.35f, w - slotW * 0.35f)
+        val chevW = 14.dp.toPx()
+        val chevHalfH = h * 0.44f
+        val cy = h * 0.5f
+        val leftX = cx - chevW * 0.42f
+        val tipX = cx + chevW * 0.52f
+        val innerX = cx + chevW * 0.04f
+
+        val chevronPath = Path().apply {
+            moveTo(leftX, cy - chevHalfH)
+            lineTo(innerX, cy - chevHalfH)
+            lineTo(tipX, cy)
+            lineTo(innerX, cy + chevHalfH)
+            lineTo(leftX, cy + chevHalfH)
+            lineTo(cx - chevW * 0.02f, cy)
+            close()
+        }
+
+        val fillColor = if (isStoppedOrArriving) Color(0xFFD81E24) else Color(0xFF1D6FE2)
+        // 白縁アウトライン（資料1・3のクッキリした白枠付きシェブロン）
+        drawPath(
+            path = chevronPath,
+            color = Color.White,
+            style = Stroke(width = 2.6.dp.toPx(), join = StrokeJoin.Miter)
+        )
+        drawPath(
+            path = chevronPath,
+            color = fillColor.copy(alpha = pulseAlpha)
+        )
+    }
+}
+
+/**
+ * JR東海 315系風 下段ビュー2: 全区間俯瞰路線バー（資料2「富士 CA-08 〜 菊川 CA-26 〜 浜松 CA-34」完全準拠）
+ * - 縦書き小型漢字駅名 ＋ 横書き駅番号（CA-08）
+ * - 細身のラインカラー路線バー ＋ 白丸停車ドット ＋ 省略波線「〜」 ＋ 青色現在地シェブロン
+ */
+@Composable
+private fun TrainLcdJr315CorridorOverviewView(
+    lcdState: TrainLcdResolvedState,
+    lineColor: Color
+) {
+    val startIdx = lcdState.prevStopIndex.coerceIn(0, (lcdState.allStops.size - 1).coerceAtLeast(0))
+    val layout = remember(lcdState.allStops, startIdx) {
+        buildJr315CorridorOverviewLayout(
+            allStops = lcdState.allStops,
+            startIdx = startIdx,
+            maxDirectStops = 15
+        )
+    }
+    val lcdFonts = LocalLcdFonts.current
+    val spanToTarget = (lcdState.targetStopIndex - startIdx).coerceAtLeast(1)
+    val trainSlotPos: Float = when (lcdState.phase) {
+        TrainLcdPhase.BEFORE_DEPARTURE, TrainLcdPhase.STOPPING_AT, TrainLcdPhase.STATION_TRANSFER -> 0f
+        TrainLcdPhase.ARRIVING_AT -> (spanToTarget - 0.30f).coerceAtLeast(0.62f)
+        TrainLcdPhase.NEXT_STATION -> (spanToTarget * lcdState.segmentProgress.coerceIn(0.25f, 0.75f))
+            .coerceIn(0.45f, (spanToTarget - 0.25f).coerceAtLeast(0.50f))
+    }.coerceAtMost((layout.directStops.size - 1).coerceAtLeast(0).toFloat())
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(192.dp)
+            .background(
+                Brush.verticalGradient(
+                    0.0f to JR315_LCD_BG_TOP,
+                    0.55f to JR315_LCD_BG_MID,
+                    1.0f to JR315_LCD_BG_BOTTOM
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            // 1. 縦書き漢字駅名 ＋ CA-08 コード列
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(114.dp)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.Bottom
+            ) {
+                layout.directStops.forEachIndexed { idx, stop ->
+                    val isAlreadyPassed = (lcdState.phase == TrainLcdPhase.NEXT_STATION || lcdState.phase == TrainLcdPhase.ARRIVING_AT) &&
+                        (idx == 0 || idx.toFloat() < trainSlotPos)
+                    val isDimmed = stop.isPassStation || isAlreadyPassed
+                    val isAlightHighlight = stop.isAlightStation && !stop.isPassStation && !isAlreadyPassed
+                    val textColor = when {
+                        stop.isPassStation -> Color(0xFF93A0AE)
+                        isAlreadyPassed -> JR315_INK_DIM
+                        isAlightHighlight -> LCD_ALIGHT_RED
+                        else -> JR315_INK_DARK
+                    }
+                    Jr315CorridorStopLabelCell(
+                        stop = stop,
+                        textColor = textColor,
+                        isDimmed = isDimmed,
+                        latinFont = lcdFonts.latin,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+                }
+
+                if (layout.hasWaveBreak && layout.terminusStop != null) {
+                    Spacer(Modifier.width(10.dp))
+                    val term = layout.terminusStop
+                    val termColor = if (term.isAlightStation) LCD_ALIGHT_RED else JR315_INK_DARK
+                    Jr315CorridorStopLabelCell(
+                        stop = term,
+                        textColor = termColor,
+                        isDimmed = false,
+                        latinFont = lcdFonts.latin,
+                        modifier = Modifier
+                            .width(26.dp)
+                            .fillMaxHeight()
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(3.dp))
+
+            // 2. 細身ラインカラー路線バー（左右グレー端 ＋ 白丸停車ドット ＋ 波線「〜」 ＋ 青シェブロン）
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(14.dp)
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val sidePad = 10.dp.toPx()
+                    val waveGapPx = if (layout.hasWaveBreak && layout.terminusStop != null) 10.dp.toPx() else 0f
+                    val termWidthPx = if (layout.hasWaveBreak && layout.terminusStop != null) 26.dp.toPx() else 0f
+                    val directAreaW = (w - sidePad * 2f - waveGapPx - termWidthPx).coerceAtLeast(40f)
+                    val directCount = layout.directStops.size.coerceAtLeast(1)
+                    val slotW = directAreaW / directCount.toFloat()
+                    val splitX = (sidePad + slotW * (trainSlotPos + 0.5f)).coerceIn(sidePad, w - sidePad)
+
+                    // ベース（左右端の薄いグレー延長トラック — 資料2準拠）
+                    val grayTrackBrush = Brush.verticalGradient(
+                        0.0f to Color(0xFF9EA9B6),
+                        0.5f to Color(0xFF7B8794),
+                        1.0f to Color(0xFF5D6774)
+                    )
+                    drawRect(
+                        brush = grayTrackBrush,
+                        topLeft = Offset(0f, 0f),
+                        size = Size(w, h)
+                    )
+
+                    // 進行先ラインカラー帯（現在地から終点右端の丸先端まで）
+                    val orangeEndX = if (layout.hasWaveBreak && layout.terminusStop != null) {
+                        w - sidePad + 2.dp.toPx()
+                    } else {
+                        sidePad + directAreaW + 2.dp.toPx()
+                    }
+                    val lineBrush = Brush.verticalGradient(
+                        0.0f to lightenColor(lineColor, 0.12f),
+                        0.5f to lineColor,
+                        1.0f to darkenColor(lineColor, 0.16f)
+                    )
+                    val orangePath = Path().apply {
+                        val r = h / 2f
+                        moveTo(splitX, 0f)
+                        lineTo((orangeEndX - r).coerceAtLeast(splitX), 0f)
+                        lineTo(orangeEndX, r)
+                        lineTo((orangeEndX - r).coerceAtLeast(splitX), h)
+                        lineTo(splitX, h)
+                        close()
+                    }
+                    drawPath(orangePath, brush = lineBrush)
+
+                    // 各停車駅の白丸ドット
+                    layout.directStops.forEachIndexed { idx, stop ->
+                        val cx = sidePad + slotW * (idx + 0.5f)
+                        val isPassed = idx.toFloat() < trainSlotPos
+                        val radius = when {
+                            stop.isPassStation -> 1.8.dp.toPx()
+                            else -> 3.3.dp.toPx()
+                        }
+                        val dotColor = when {
+                            stop.isPassStation -> Color.White.copy(alpha = 0.45f)
+                            isPassed -> Color(0xFFCBD5E1)
+                            else -> Color(0xFFF1F5F9)
+                        }
+                        drawCircle(color = dotColor, radius = radius, center = Offset(cx, h / 2f))
+                        if (stop.isAlightStation && !stop.isPassStation && !isPassed) {
+                            drawCircle(
+                                color = LCD_ALIGHT_RED,
+                                radius = radius + 0.8.dp.toPx(),
+                                center = Offset(cx, h / 2f),
+                                style = Stroke(width = 1.2.dp.toPx())
+                            )
+                        }
+                    }
+
+                    // 終点駅の白丸ドット ＋ 波線省略カット「〜」（資料2: 菊川と浜松の間の波線）
+                    if (layout.hasWaveBreak && layout.terminusStop != null) {
+                        val termCx = sidePad + directAreaW + waveGapPx + termWidthPx * 0.5f
+                        val termDotR = 3.4.dp.toPx()
+                        drawCircle(color = Color(0xFFF1F5F9), radius = termDotR, center = Offset(termCx, h / 2f))
+                        if (layout.terminusStop.isAlightStation) {
+                            drawCircle(
+                                color = LCD_ALIGHT_RED,
+                                radius = termDotR + 0.8.dp.toPx(),
+                                center = Offset(termCx, h / 2f),
+                                style = Stroke(width = 1.2.dp.toPx())
+                            )
+                        }
+
+                        val waveX = sidePad + directAreaW + waveGapPx * 0.5f
+                        val wavePath = Path().apply {
+                            moveTo(waveX - 1.2.dp.toPx(), -1.dp.toPx())
+                            cubicTo(
+                                waveX - 3.6.dp.toPx(), h * 0.30f,
+                                waveX + 2.8.dp.toPx(), h * 0.70f,
+                                waveX + 0.4.dp.toPx(), h + 1.dp.toPx()
+                            )
+                        }
+                        drawPath(
+                            path = wavePath,
+                            color = JR315_LCD_BG_MID,
+                            style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
+
+                    // 現在地青シェブロン `>`（資料2: 富士と富士川の間の青シェブロン）
+                    val chevW = 8.5.dp.toPx()
+                    val chevHalfH = h * 0.46f
+                    val cy = h * 0.5f
+                    val chevPath = Path().apply {
+                        moveTo(splitX - chevW * 0.45f, cy - chevHalfH)
+                        lineTo(splitX + chevW * 0.05f, cy - chevHalfH)
+                        lineTo(splitX + chevW * 0.55f, cy)
+                        lineTo(splitX + chevW * 0.05f, cy + chevHalfH)
+                        lineTo(splitX - chevW * 0.45f, cy + chevHalfH)
+                        lineTo(splitX, cy)
+                        close()
+                    }
+                    drawPath(
+                        path = chevPath,
+                        color = Color.White,
+                        style = Stroke(width = 1.2.dp.toPx(), join = StrokeJoin.Miter)
+                    )
+                    drawPath(path = chevPath, color = Color(0xFF1D6FE2))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Jr315CorridorStopLabelCell(
+    stop: TrainLcdStopItem,
+    textColor: Color,
+    isDimmed: Boolean,
+    latinFont: FontFamily,
+    modifier: Modifier = Modifier
+) {
+    val clean = stop.kanji.removeSuffix("駅").trim()
+    val chars = clean.toCharArray()
+    val kanjiSp = when {
+        chars.size >= 6 -> 7.2.sp
+        chars.size == 5 -> 8.2.sp
+        chars.size == 4 -> 9.0.sp
+        else -> 10.2.sp
+    }
+    val kanjiLh = when {
+        chars.size >= 6 -> 7.6.sp
+        chars.size == 5 -> 8.6.sp
+        chars.size == 4 -> 9.5.sp
+        else -> 10.8.sp
+    }
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Bottom
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Bottom
+        ) {
+            if (chars.size == 2) {
+                Text(
+                    text = chars[0].toString(),
+                    color = textColor,
+                    fontSize = kanjiSp,
+                    lineHeight = kanjiLh,
+                    fontWeight = if (isDimmed) FontWeight.Medium else FontWeight.Bold,
+                    style = LocalTextStyle.current.copy(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                )
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    text = chars[1].toString(),
+                    color = textColor,
+                    fontSize = kanjiSp,
+                    lineHeight = kanjiLh,
+                    fontWeight = if (isDimmed) FontWeight.Medium else FontWeight.Bold,
+                    style = LocalTextStyle.current.copy(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                )
+            } else {
+                for (ch in chars) {
+                    val displayChar = if (ch == 'ー' || ch == '－' || ch == '-') "｜" else ch.toString()
+                    Text(
+                        text = displayChar,
+                        color = textColor,
+                        fontSize = kanjiSp,
+                        lineHeight = kanjiLh,
+                        fontWeight = if (isDimmed) FontWeight.Medium else FontWeight.Bold,
+                        style = LocalTextStyle.current.copy(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(2.dp))
+        if (stop.stationNumberCode.isNotBlank()) {
+            Text(
+                text = stop.stationNumberCode,
+                color = textColor,
+                fontSize = 6.5.sp,
+                lineHeight = 7.sp,
+                fontWeight = if (isDimmed) FontWeight.Bold else FontWeight.Black,
+                fontFamily = latinFont,
+                maxLines = 1,
+                softWrap = false,
+                style = LocalTextStyle.current.copy(
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    textGeometricTransform = TextGeometricTransform(scaleX = 0.78f)
+                )
+            )
+        } else {
+            Spacer(Modifier.height(7.dp))
         }
     }
 }
@@ -7572,6 +9448,31 @@ fun resolveTrainTypeDisplay(
     val isOdakyu = op.contains("小田急") || ln.contains("小田急") || ln.contains("江ノ島線") || ln.contains("多摩線")
     val isSeibu = op.contains("西武") || ln.contains("西武") || ln.contains("池袋線") || ln.contains("新宿線") && !ln.contains("都営") && !ln.contains("京王")
     val isKeikyu = op.contains("京急") || ln.contains("京急") || ln.contains("京浜急行")
+    val isJrCentral = isJrCentral315LcdSection(lineName = ln, operatorLabel = op)
+
+    // 0. JR東海 315系・在来線各線（資料1〜3準拠: 普通は黒光沢バッジ＋白抜き「普通 / Local」）
+    if (isJrCentral) {
+        return when {
+            t.isEmpty() || t == "普通" || t == "各停" || t == "各駅停車" ->
+                Triple("普通", "Local", Color(0xFF1F252D))
+            t.contains("新快速") ->
+                Triple("新快速", "New Rapid", Color(0xFFF5761A))
+            t.contains("特別快速") || t.contains("特快") ->
+                Triple("特別快速", "Special Rapid", Color(0xFFD99A00))
+            t.contains("区間快速") ->
+                Triple("区間快速", "Semi Rapid", Color(0xFF009944))
+            t.contains("快速") ->
+                Triple("快速", "Rapid", Color(0xFF0072BC))
+            t.contains("ホームライナー") ->
+                Triple("ホームライナー", "Home Liner", Color(0xFF0284C7))
+            t.contains("寝台") || t.contains("サンライズ") ->
+                Triple("寝台特急", "Sleeper Ltd. Exp.", Color(0xFF1D4ED8))
+            t.contains("ふじかわ") || t.contains("ふじさん") || t.contains("伊那路") ||
+                t.contains("ひだ") || t.contains("しなの") || t.contains("南紀") || t.contains("特急") ->
+                Triple(if (t.contains("特急")) "特急" else t, "Limited Exp.", Color(0xFFDC2626))
+            else -> Triple(t, "Local", Color(0xFF1F252D))
+        }
+    }
 
     // 1. 埼京線・川越線 (E233系7000番台 三菱セサミクロ実車準拠)
     if (isSaikyo) {
@@ -9166,6 +11067,14 @@ private val stationHiraganaMap = mapOf(
     "天竜川" to "てんりゅうがわ", "浜松" to "はままつ", "高塚" to "たかつか", "舞阪" to "まいさか",
     "弁天島" to "べんてんじま", "新居町" to "あらいまち", "鷲津" to "わしづ", "新所原" to "しんじょはら",
     "二川" to "ふたがわ", "豊橋" to "とよはし",
+    // JR東海 御殿場線（CB01 下曽我 〜 CB17 大岡）・身延線（CC01 柚木 〜 CC07 西富士宮）
+    "下曽我" to "しもそが", "上大井" to "かみおおい", "相模金子" to "さがみかねこ", "松田" to "まつだ",
+    "東山北" to "ひがしやまきた", "山北" to "やまきた", "谷峨" to "やが", "駿河小山" to "するがおやま",
+    "足柄" to "あしがら", "御殿場" to "ごてんば", "南御殿場" to "みなみごてんば", "富士岡" to "ふじおか",
+    "岩波" to "いわなみ", "裾野" to "すその", "長泉なめり" to "ながいずみなめり", "下土狩" to "しもとがり",
+    "大岡" to "おおおか",
+    "柚木" to "ゆのき", "竪堀" to "たてぼり", "入山瀬" to "いりやませ", "富士根" to "ふじね",
+    "源道寺" to "げんどうじ", "富士宮" to "ふじのみや", "西富士宮" to "にしふじのみや",
     "上中里" to "かみなかざと", "王子" to "おうじ", "東十条" to "ひがしじゅうじょう",
     "川口" to "かわぐち", "西川口" to "にしかわぐち", "蕨" to "わらび", "浦和" to "うらわ",
     "北浦和" to "きたうらわ", "与野" to "よの", "さいたま新都心" to "さいたましんとしん",
@@ -9453,6 +11362,14 @@ private val stationExactRomajiMap = mapOf(
     "天竜川" to "Tenryūgawa", "浜松" to "Hamamatsu", "高塚" to "Takatsuka", "舞阪" to "Maisaka",
     "弁天島" to "Bentemjima", "新居町" to "Araimachi", "鷲津" to "Washizu", "新所原" to "Shinjohara",
     "二川" to "Futagawa", "豊橋" to "Toyohashi",
+    // JR東海 御殿場線（CB01 下曽我 〜 CB17 大岡）・身延線（CC01 柚木 〜 CC07 西富士宮）
+    "下曽我" to "Shimo-Soga", "上大井" to "Kami-Ōi", "相模金子" to "Sagami-Kaneko", "松田" to "Matsuda",
+    "東山北" to "Higashi-Yamakita", "山北" to "Yamakita", "谷峨" to "Yaga", "駿河小山" to "Suruga-Oyama",
+    "足柄" to "Ashigara", "御殿場" to "Gotemba", "南御殿場" to "Minami-Gotemba", "富士岡" to "Fujioka",
+    "岩波" to "Iwanami", "裾野" to "Susono", "長泉なめり" to "Nagaizumi-Nameri", "下土狩" to "Shimo-Togari",
+    "大岡" to "Ōoka",
+    "柚木" to "Yunoki", "竪堀" to "Tatebori", "入山瀬" to "Iriyamase", "富士根" to "Fujine",
+    "源道寺" to "Gendōji", "富士宮" to "Fujinomiya", "西富士宮" to "Nishi-Fujinomiya",
     "上中里" to "Kami-Nakazato", "王子" to "Ōji", "東十条" to "Higashi-Jūjō",
     "川口" to "Kawaguchi", "西川口" to "Nishi-Kawaguchi", "蕨" to "Warabi", "浦和" to "Urawa",
     "北浦和" to "Kita-Urawa", "与野" to "Yono", "さいたま新都心" to "Saitama-Shintoshin",
@@ -10440,6 +12357,80 @@ fun buildSampleTestItineraries(): List<LcdTestPreset> {
         isDestStation = true
     )
 
+    // 11. JR東海 315系 東海道本線 普通 浜松行 (富士 CA08 → 浜松 CA34：資料1〜3再現プリセット)
+    val jr315TokaidoStops = listOf(
+        "富士", "富士川", "新蒲原", "蒲原", "由比", "興津", "清水", "草薙",
+        "東静岡", "静岡", "安倍川", "用宗", "焼津", "西焼津", "藤枝", "六合",
+        "島田", "金谷", "菊川", "掛川", "愛野", "袋井", "御厨", "磐田",
+        "豊田町", "天竜川", "浜松"
+    )
+    val jr315TokaidoMins = listOf(
+        0, 4, 7, 10, 14, 19, 24, 29,
+        33, 37, 42, 46, 52, 56, 61, 66,
+        70, 75, 83, 90, 95, 99, 103, 107,
+        111, 115, 120
+    )
+    val jr315TokaidoCoords = jr315TokaidoStops.indices.map { i ->
+        Pair(35.1512 - i * 0.017, 138.6512 - i * 0.036)
+    }
+    val jr315TokaidoLeg = RouteLeg(
+        isWalk = false,
+        fromName = "富士",
+        toName = "浜松",
+        depTime = now.minusMinutes(1),
+        arrTime = now.plusMinutes(119),
+        operatorLabel = "JR東海",
+        lineName = "東海道本線",
+        lineColor = 0xFFF5761AL,
+        headsign = "浜松",
+        platform = "4番線",
+        trainType = "普通",
+        fare = 1980,
+        path = jr315TokaidoCoords,
+        intermediateStops = jr315TokaidoStops,
+        stopCoords = jr315TokaidoCoords,
+        stopArrMinutes = jr315TokaidoMins,
+        headsignKana = "はままつ",
+        tripRemainingStops = jr315TokaidoStops,
+        tripRemainingMinutes = jr315TokaidoMins
+    )
+
+    // 12. JR東海 315系 御殿場線 普通 沼津行 (国府津 CB00 → 沼津 CB18)
+    val jr315GotembaStops = listOf(
+        "国府津", "下曽我", "上大井", "相模金子", "松田", "東山北", "山北", "谷峨",
+        "駿河小山", "足柄", "御殿場", "南御殿場", "富士岡", "岩波", "裾野", "長泉なめり",
+        "下土狩", "大岡", "沼津"
+    )
+    val jr315GotembaMins = listOf(
+        0, 5, 8, 11, 14, 18, 22, 27,
+        33, 39, 46, 51, 55, 61, 67, 71,
+        75, 79, 84
+    )
+    val jr315GotembaCoords = jr315GotembaStops.indices.map { i ->
+        Pair(35.2809 - i * 0.010, 139.2130 - i * 0.020)
+    }
+    val jr315GotembaLeg = RouteLeg(
+        isWalk = false,
+        fromName = "国府津",
+        toName = "沼津",
+        depTime = now.minusMinutes(1),
+        arrTime = now.plusMinutes(83),
+        operatorLabel = "JR東海",
+        lineName = "御殿場線",
+        lineColor = 0xFF40743CL,
+        headsign = "沼津",
+        platform = "3番線",
+        trainType = "普通",
+        fare = 1170,
+        path = jr315GotembaCoords,
+        intermediateStops = jr315GotembaStops,
+        stopCoords = jr315GotembaCoords,
+        stopArrMinutes = jr315GotembaMins,
+        headsignKana = "ぬまづ",
+        tripRemainingStops = jr315GotembaStops,
+        tripRemainingMinutes = jr315GotembaMins
+    )
+
     fun wrapItin(leg: RouteLeg, key: String) = Itinerary(
         legs = listOf(leg),
         departure = leg.depTime ?: now,
@@ -10452,6 +12443,8 @@ fun buildSampleTestItineraries(): List<LcdTestPreset> {
     )
 
     return listOf(
+        LcdTestPreset("jr_central_315_tokaido", "🚃 JR東海 315系 東海道本線 (富士→浜松)", false, wrapItin(jr315TokaidoLeg, "test_jr315_tokaido")),
+        LcdTestPreset("jr_central_315_gotemba", "🚃 JR東海 315系 御殿場線 (国府津→沼津)", false, wrapItin(jr315GotembaLeg, "test_jr315_gotemba")),
         LcdTestPreset("transfer_tokyo", "🔀 東京駅 構内立体乗換 (中央線➔京葉線)", false, tokyoTransferItin),
         LcdTestPreset("transfer_shinjuku", "🔀 新宿駅 構内立体乗換 (中央線➔京王線)", false, shinjukuTransferItin),
         LcdTestPreset("transfer_chofu", "🔀 調布駅 地下2層乗換 (京王➔相模原線)", false, chofuTransferItin),

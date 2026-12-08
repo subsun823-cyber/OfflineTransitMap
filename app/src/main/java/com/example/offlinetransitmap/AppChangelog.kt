@@ -24,6 +24,17 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-08-jr-central-315-lcd-prototype",
+            date = "2026/12/08",
+            category = ChangeCategory.FEATURE,
+            title = "JR東海区間（東海道本線・御殿場線・身延線等）向けに315系風の車内LCDモニターを試作実装",
+            summary = "①現在の埼京線LCDの言語切替アニメーション（LcdLangCrossfade / LcdStationCylinderRoll）には一切手を加えずそのまま継承し、JR東海在来線区間（CA 東海道本線・CB 御殿場線・CC 身延線・CD 飯田線・ホームライナー等）で自動切替される315系風LCDを実装しました。②淡いブルーグレー液晶地・上下端のJR東海ラインカラー帯・黒光沢「普通 / Local」種別バッジ・漢字/ひらがな/英語（「Bound for ...」）行先・右上「[3] 号車 / Car No. [3]」・右側2色ナンバリング枠（CA / 08 等）を実車資料準拠で再現しました。③下段は左→右進行の8駅拡大路線図（白四角停車枠・赤/青白縁シェブロン・ミニCA枠・駅直下の新幹線/CC身延線乗換表示）と、最大15駅＋波線省略「〜」＋終点駅を表示する全区間俯瞰路線バー（白丸ドット＋CA-xx＋青シェブロン）の2画面を巡回・タップ切替でき、設定のLCDテストプレビューにも東海道本線（富士→浜松）・御殿場線（国府津→沼津）プリセットを追加しました。",
+            modifiedFiles = listOf(
+                "TrainLcdMonitor.kt",
+                "JrCentralTokaidoTest.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-08-departure-sheet-two-layer-and-ui-polish",
             date = "2026/12/08",
             category = ChangeCategory.UI,

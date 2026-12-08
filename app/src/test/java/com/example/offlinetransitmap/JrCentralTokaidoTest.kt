@@ -1,7 +1,10 @@
 package com.example.offlinetransitmap
 
+import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -251,5 +254,100 @@ class JrCentralTokaidoTest {
         assertTrue(File(photosDir, "sunrise_285.jpg").length() > 10_000L)
         assertTrue(File(photosDir, "ito_line.jpg").length() > 10_000L)
         assertTrue(File(photosDir, "odoriko_e257.jpg").length() > 10_000L)
+    }
+
+    @Test
+    fun jrCentral315LcdDetectionAndTheme_applyOnlyToJrCentralConventionalSections() {
+        // JR東海 在来線各線は315系風LCD対象
+        assertTrue(isJrCentral315LcdSection("東海道本線", "JR東海", "CA"))
+        assertTrue(isJrCentral315LcdSection("御殿場線", "JR東海", "CB"))
+        assertTrue(isJrCentral315LcdSection("身延線", "JR東海", "CC"))
+        assertTrue(isJrCentral315LcdSection("ホームライナー", "JR東海", "CA"))
+        assertTrue(
+            isJrCentral315LcdSection(
+                lineName = "東海道本線",
+                operatorLabel = "",
+                linePrefix = "",
+                stopNames = listOf("熱海", "函南", "三島", "静岡")
+            )
+        )
+
+        // JR東日本（埼京線・東京〜熱海の東海道線・伊東線）・東海道新幹線・私鉄は非対象
+        assertFalse(isJrCentral315LcdSection("埼京線", "JR東日本", "JA"))
+        assertFalse(
+            isJrCentral315LcdSection(
+                lineName = "東海道線",
+                operatorLabel = "JR東日本",
+                linePrefix = "JT",
+                stopNames = listOf("東京", "横浜", "小田原", "熱海")
+            )
+        )
+        assertFalse(isJrCentral315LcdSection("伊東線", "JR東日本", "JT"))
+        assertFalse(isJrCentral315LcdSection("東海道新幹線", "JR東海", ""))
+        assertFalse(isJrCentral315LcdSection("京王線", "京王電鉄", "KO"))
+
+        // JR東海315系 種別表記: 普通は黒光沢バッジ＋「普通 / Local」
+        val localType = resolveTrainTypeDisplay("普通", Color(0xFFF5761A), "東海道本線", "JR東海")
+        assertEquals("普通", localType.first)
+        assertEquals("Local", localType.second)
+        assertEquals(Color(0xFF1F252D), localType.third)
+
+        val rapidType = resolveTrainTypeDisplay("快速", Color(0xFFF5761A), "東海道本線", "JR東海")
+        assertEquals("快速", rapidType.first)
+        assertEquals("Rapid", rapidType.second)
+        assertEquals(Color(0xFF0072BC), rapidType.third)
+
+        // 御殿場線・身延線のひらがな／ローマ字辞書が補完されていること
+        assertEquals("ごてんば", resolveStationHiragana("御殿場", ""))
+        assertEquals("Gotemba", resolveStationRomaji("御殿場", "ごてんば"))
+        assertEquals("まつだ", resolveStationHiragana("松田", ""))
+        assertEquals("Matsuda", resolveStationRomaji("松田", "まつだ"))
+        assertEquals("ふじのみや", resolveStationHiragana("富士宮", ""))
+        assertEquals("Fujinomiya", resolveStationRomaji("富士宮", "ふじのみや"))
+    }
+
+    @Test
+    fun jrCentral315CorridorOverviewAndStoppingCycle_matchReferenceLayouts() {
+        val sampleStops = (8..34).map { num ->
+            val kanji = when (num) {
+                8 -> "富士"
+                9 -> "富士川"
+                12 -> "由比"
+                17 -> "静岡"
+                26 -> "菊川"
+                34 -> "浜松"
+                else -> "駅$num"
+            }
+            val digits = num.toString().padStart(2, '0')
+            TrainLcdStopItem(
+                index = num - 8,
+                kanji = kanji,
+                hiragana = kanji,
+                romaji = "Stop$digits",
+                stationNumberCode = "CA-$digits",
+                stationNumberDigits = digits,
+                minutesFromNow = (num - 8) * 4,
+                isAlightStation = num == 34,
+                transferLines = emptyList()
+            )
+        }
+
+        // 27駅（富士 CA-08 〜 浜松 CA-34）は先頭15駅＋波線省略＋終点「浜松」になること
+        val longLayout = buildJr315CorridorOverviewLayout(sampleStops, startIdx = 0, maxDirectStops = 15)
+        assertEquals(15, longLayout.directStops.size)
+        assertEquals("富士", longLayout.directStops.first().kanji)
+        assertTrue(longLayout.hasWaveBreak)
+        assertEquals("浜松", longLayout.terminusStop?.kanji)
+
+        // 残り10駅など maxDirectStops+1 以下は波線なしで全駅連続表示
+        val shortLayout = buildJr315CorridorOverviewLayout(sampleStops, startIdx = 17, maxDirectStops = 15)
+        assertEquals(10, shortLayout.directStops.size)
+        assertFalse(shortLayout.hasWaveBreak)
+        assertNull(shortLayout.terminusStop)
+
+        // 停車中（ただいま）は資料1・3準拠で最初に8駅拡大路線図（mode=0）から開始
+        assertEquals(0, resolveJr315StoppingViewMode(0L, hasStationTransfers = true, isAlightTransferStation = false))
+        assertEquals(0, resolveJr315StoppingViewMode(5_000L, hasStationTransfers = false, isAlightTransferStation = false))
+        assertEquals(7, resolveJr315StoppingViewMode(7_000L, hasStationTransfers = true, isAlightTransferStation = false))
     }
 }
