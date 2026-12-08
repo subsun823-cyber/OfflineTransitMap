@@ -735,4 +735,65 @@ class TrainLcdPassingStationsTest {
         )
         assertEquals(15, resolveRealisticCarCount(jrEastTokaidoLeg))
     }
+
+    @Test
+    fun lcdAndBoardPrioritizeExplicitReasonDelaysAndFixToeiNegationAndEnglishLineNames() {
+        val now = java.time.LocalDateTime.of(2026, 12, 8, 18, 25)
+
+        // 1. 明確な理由あり遅延 vs 汎用「一部列車に遅れ」の判定
+        assertFalse(hasExplicitDelayReason("一部列車に最大約3分の遅れ（2本）"))
+        assertFalse(hasExplicitDelayReason("一部の列車が遅れています。"))
+        assertTrue(hasExplicitDelayReason("立川駅での安全確認の影響で、上下線の一部列車に遅れがでています。"))
+        assertTrue(hasExplicitDelayReason("車両点検のため、一部列車に遅れが出ています。"))
+
+        // 2. LCD運行情報で明確な理由のある遅延（南武線・中央線）が、理由なし一部列車遅延（山手線・横浜線）より優先表示されること
+        val snapshot = buildLcdServiceInfoSnapshot(
+            jrStatuses = listOf(
+                JrEastRealtimeManager.PublicLineStatus("山手線", "delay", "遅延", "一部列車に最大約3分の遅れ（2本）", 100L),
+                JrEastRealtimeManager.PublicLineStatus("横浜線", "delay", "遅延", "一部列車に最大約4分の遅れ（1本）", 100L),
+                JrEastRealtimeManager.PublicLineStatus("南武線", "delay", "遅延", "武蔵中原駅での安全確認の影響で、上下線の一部列車に遅れがでています。", 100L),
+                JrEastRealtimeManager.PublicLineStatus("中央線快速", "delay", "遅延", "新宿駅での急病人救護の影響で、下り線の一部列車に遅れがでています。", 100L)
+            ),
+            privateStatuses = emptyList(),
+            currentLineName = "京王線",
+            currentLineColor = Color(0xFFDD0077),
+            nextTransferLineName = null,
+            nextTransferLineColor = null,
+            nextStationTransferLines = listOf(TrainTransferBadgeInfo("JY", "山手線", "Yamanote Line", Color(0xFF80C241))),
+            now = now
+        )
+        assertTrue(snapshot.hasDisruption)
+        assertEquals(3, snapshot.items.size)
+        // 上位2件は必ず理由ありの南武線・中央線快速が優先されること
+        assertEquals(setOf("南武線", "中央線快速"), snapshot.items.take(2).map { it.lineName }.toSet())
+        // 3件目に次駅乗換の山手線が来る
+        assertEquals("山手線", snapshot.items[2].lineName)
+
+        // 3. 都営交通の「現在、１５分以上の遅延はありません。」が delay に誤分類されないこと
+        assertEquals(
+            "normal",
+            OdptPrivateRailRealtimeManager.classifyOdptTrainInfoStatusKind("", "現在、１５分以上の遅延はありません。")
+        )
+        assertEquals(
+            "normal",
+            OdptPrivateRailRealtimeManager.classifyOdptTrainInfoStatusKind("平常運転", "現在、平常通り運転しています。")
+        )
+        assertEquals(
+            "delay",
+            OdptPrivateRailRealtimeManager.classifyOdptTrainInfoStatusKind("遅延", "車両点検の影響で遅れが出ています。")
+        )
+        assertEquals(
+            "suspend",
+            OdptPrivateRailRealtimeManager.classifyOdptTrainInfoStatusKind("運転見合わせ", "人身事故の影響で運転を見合わせています。")
+        )
+
+        // 4. 相鉄直通線・東武各支線の英語表記が日本語へ解決されること
+        assertEquals("相鉄線直通", JrEastRealtimeManager.resolveOdptRailwayNameJa("odpt.Railway:JR-East.SotetsuDirect"))
+        assertEquals("東武スカイツリーライン（押上〜曳舟）", OdptPrivateRailRealtimeManager.resolveLineNameJa("odpt.Railway:Tobu.TobuSkytreeBranch"))
+        assertEquals("東武佐野線", OdptPrivateRailRealtimeManager.resolveLineNameJa("odpt.Railway:Tobu.Sano"))
+        assertEquals("東武小泉線", OdptPrivateRailRealtimeManager.resolveLineNameJa("odpt.Railway:Tobu.Koizumi"))
+        assertEquals("東武桐生線", OdptPrivateRailRealtimeManager.resolveLineNameJa("odpt.Railway:Tobu.Kiryu"))
+        assertEquals("東武宇都宮線", OdptPrivateRailRealtimeManager.resolveLineNameJa("odpt.Railway:Tobu.Utsunomiya"))
+        assertEquals("相鉄・JR直通線", OdptPrivateRailRealtimeManager.resolveLineNameJa("odpt.Railway:Sotetsu.SotetsuJRDirect"))
+    }
 }

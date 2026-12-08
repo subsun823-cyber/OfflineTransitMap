@@ -433,9 +433,37 @@ object JrEastRealtimeManager {
         "odpt.Railway:JR-East.Uchibo" to "内房線",
         "odpt.Railway:JR-East.Sotobo" to "外房線",
         "odpt.Railway:JR-East.Narita" to "成田線",
+        "odpt.Railway:JR-East.NaritaAirportBranch" to "成田線（空港支線）",
+        "odpt.Railway:JR-East.NaritaAbikoBranch" to "成田線（我孫子支線）",
         "odpt.Railway:JR-East.Sobu" to "総武本線",
-        "odpt.Railway:JR-East.Ito" to "伊東線"
+        "odpt.Railway:JR-East.Ito" to "伊東線",
+        "odpt.Railway:JR-East.SotetsuDirect" to "相鉄線直通",
+        "odpt.Railway:JR-East.UenoTokyo" to "上野東京ライン",
+        "odpt.Railway:JR-East.TsurumiUmiShibauraBranch" to "鶴見線（海芝浦支線）",
+        "odpt.Railway:JR-East.TsurumiOkawaBranch" to "鶴見線（大川支線）",
+        "odpt.Railway:JR-East.Togane" to "東金線",
+        "odpt.Railway:JR-East.Kashima" to "鹿島線",
+        "odpt.Railway:JR-East.Kururi" to "久留里線",
+        "odpt.Railway:JR-East.Mito" to "水戸線",
+        "odpt.Railway:JR-East.Suigun" to "水郡線",
+        "odpt.Railway:JR-East.SuigunBranch" to "水郡線（常陸太田支線）",
+        "odpt.Railway:JR-East.Nikko" to "日光線",
+        "odpt.Railway:JR-East.Karasuyama" to "烏山線",
+        "odpt.Railway:JR-East.Ryomo" to "両毛線",
+        "odpt.Railway:JR-East.Agatsuma" to "吾妻線",
+        "odpt.Railway:JR-East.Joetsu" to "上越線",
+        "odpt.Railway:JR-East.Shinetsu" to "信越本線",
+        "odpt.Railway:JR-East.Koumi" to "小海線",
+        "odpt.Railway:JR-East.Oito" to "大糸線",
+        "odpt.Railway:JR-East.Shinonoi" to "篠ノ井線",
+        "odpt.Railway:JR-East.ChuoTatsunoBranch" to "中央本線（辰野支線）"
     )
+
+    internal fun resolveOdptRailwayNameJa(railwayId: String): String {
+        val clean = railwayId.trim()
+        ODPT_RAILWAY_TO_JA[clean]?.let { return it }
+        return clean.substringAfterLast('.')
+    }
 
     // JR東日本 GTFS / GTFS-RT の trip_id 先頭2桁路線コード ➔ 正規化路線キー
     private val GTFS_ROUTE_CODE_TO_LINE_KEY = mapOf(
@@ -976,7 +1004,7 @@ object JrEastRealtimeManager {
                     val destSt = if (destArr != null && destArr.length() > 0 && !destArr.isNull(0)) destArr.optString(0, "").trim() else ""
                     val trainTypeId = if (obj.isNull("odpt:trainType")) "" else obj.optString("odpt:trainType", "").trim()
                     val cars = obj.optInt("odpt:carComposition", 0)
-                    val lineJa = ODPT_RAILWAY_TO_JA[railway] ?: railway.substringAfterLast('.')
+                    val lineJa = resolveOdptRailwayNameJa(railway)
                     val lineKey = canonicalJrLineKey(lineJa)
 
                     val entry = OdptTrainEntry(

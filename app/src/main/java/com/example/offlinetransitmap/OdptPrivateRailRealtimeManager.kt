@@ -187,8 +187,10 @@ object OdptPrivateRailRealtimeManager {
         "odpt.Railway:Seibu.Kokubunji" to Pair("国分寺線", "#00A943"),
         "odpt.Railway:Seibu.Tamako" to Pair("多摩湖線", "#FFBE00"),
         "odpt.Railway:Seibu.Tamagawa" to Pair("多摩川線", "#FF710A"),
+        "odpt.Railway:Seibu.Yamaguchi" to Pair("西武山口線（レオライナー）", "#FF710A"),
         // 東武鉄道
         "odpt.Railway:Tobu.TobuSkytree" to Pair("東武スカイツリーライン", "#0F6CC3"),
+        "odpt.Railway:Tobu.TobuSkytreeBranch" to Pair("東武スカイツリーライン（押上〜曳舟）", "#0F6CC3"),
         "odpt.Railway:Tobu.Isesaki" to Pair("伊勢崎線", "#E62119"),
         "odpt.Railway:Tobu.Nikko" to Pair("日光線", "#F5A302"),
         "odpt.Railway:Tobu.Kinugawa" to Pair("鬼怒川線", "#F5A302"),
@@ -197,6 +199,13 @@ object OdptPrivateRailRealtimeManager {
         "odpt.Railway:Tobu.Ogose" to Pair("越生線", "#004098"),
         "odpt.Railway:Tobu.Kameido" to Pair("亀戸線", "#226BB8"),
         "odpt.Railway:Tobu.Daishi" to Pair("大師線", "#226BB8"),
+        "odpt.Railway:Tobu.Sano" to Pair("東武佐野線", "#E62119"),
+        "odpt.Railway:Tobu.Koizumi" to Pair("東武小泉線", "#E62119"),
+        "odpt.Railway:Tobu.KoizumiBranch" to Pair("東武小泉線（支線）", "#E62119"),
+        "odpt.Railway:Tobu.Kiryu" to Pair("東武桐生線", "#E62119"),
+        "odpt.Railway:Tobu.Utsunomiya" to Pair("東武宇都宮線", "#F5A302"),
+        // 東急電鉄（別名）
+        "odpt.Railway:Tokyu.ShinYokohama" to Pair("東急新横浜線", "#890D84"),
         // 京急電鉄
         "odpt.Railway:Keikyu.Main" to Pair("京急本線", "#E8334A"),
         "odpt.Railway:Keikyu.Airport" to Pair("京急空港線", "#E8334A"),
@@ -217,10 +226,14 @@ object OdptPrivateRailRealtimeManager {
         "odpt.Railway:Keisei.Chihara" to Pair("京成千原線", "#005AAA"),
         "odpt.Railway:Keisei.HigashiNarita" to Pair("京成東成田線", "#005AAA"),
         "odpt.Railway:Keisei.NaritaSkyAccess" to Pair("成田スカイアクセス線", "#FF7F00"),
+        "odpt.Railway:Keisei.NaritaAirport" to Pair("成田スカイアクセス線", "#FF7F00"),
         // 相模鉄道（相鉄）
         "odpt.Railway:Sotetsu.Main" to Pair("相鉄本線", "#004098"),
         "odpt.Railway:Sotetsu.Izumino" to Pair("相鉄いずみ野線", "#004098"),
-        "odpt.Railway:Sotetsu.SotetsuShinYokohama" to Pair("相鉄新横浜線", "#004098")
+        "odpt.Railway:Sotetsu.SotetsuShinYokohama" to Pair("相鉄新横浜線", "#004098"),
+        "odpt.Railway:Sotetsu.ShinYokohama" to Pair("相鉄新横浜線", "#004098"),
+        "odpt.Railway:Sotetsu.SotetsuJRDirect" to Pair("相鉄・JR直通線", "#004098"),
+        "odpt.Railway:Sotetsu.JRDirect" to Pair("相鉄・JR直通線", "#004098")
     )
 
     @Volatile
@@ -666,6 +679,48 @@ object OdptPrivateRailRealtimeManager {
         return out
     }
 
+    /**
+     * ODPT `odpt:TrainInformation` のステータス文言から種別を判定する純粋関数。
+     * 都営交通などの「現在、１５分以上の遅延はありません。」のような否定文を
+     * 誤って "delay" 判定しないよう、正常・否定フレーズを最優先で判定する。
+     */
+    internal fun classifyOdptTrainInfoStatusKind(statusLabel: String, statusTextJa: String): String {
+        val combined = "$statusLabel $statusTextJa"
+            .replace(" ", "")
+            .replace("　", "")
+            .trim()
+        if (combined.isEmpty()) return "normal"
+        val normalNegations = listOf(
+            "遅延はありません",
+            "遅延はありませ",
+            "遅れはありません",
+            "遅れはありませ",
+            "遅延は発生していません",
+            "遅れは発生していません",
+            "運転見合わせはありません",
+            "おおむね平常",
+            "平常運転",
+            "平常どおり",
+            "平常通り"
+        )
+        // 「平常運転」かつ明確な見合わせ・遅延発生の記述が無い場合は正常扱い
+        val hasNegatedDelay = combined.contains("遅延はありません") ||
+            combined.contains("遅延はありませ") ||
+            combined.contains("遅れはありません") ||
+            combined.contains("遅れはありませ") ||
+            combined.contains("遅延は発生していません") ||
+            combined.contains("遅れは発生していません") ||
+            combined.contains("運転見合わせはありません")
+        if (hasNegatedDelay) return "normal"
+
+        return when {
+            combined.contains("運転見合") || combined.contains("運休") || combined.contains("見合わせて") -> "suspend"
+            combined.contains("遅れ") || combined.contains("遅延") || combined.contains("ダイヤ乱れ") -> "delay"
+            normalNegations.any { combined.contains(it) } -> "normal"
+            else -> "info"
+        }
+    }
+
     @Suppress("UNCHECKED_CAST")
     internal fun parseOdptTrainInformationJson(jsonText: String): List<PrivateTrainInfoEntry> {
         if (jsonText.isBlank()) return emptyList()
@@ -689,13 +744,7 @@ object OdptPrivateRailRealtimeManager {
                 is String -> statusField.trim()
                 else -> ""
             }
-            val combined = "$statusLabel $statusTextJa"
-            val statusKind = when {
-                combined.contains("運転見合") || combined.contains("運休") || combined.contains("見合わせて") -> "suspend"
-                combined.contains("遅れ") || combined.contains("遅延") || combined.contains("ダイヤ乱れ") -> "delay"
-                combined.contains("平常") || combined.contains("おおむね平常") || combined.isBlank() -> "normal"
-                else -> "info"
-            }
+            val statusKind = classifyOdptTrainInfoStatusKind(statusLabel, statusTextJa)
             val updatedSec = parseIsoEpochSeconds((obj["dc:date"] as? String).orEmpty())
             val validSec = parseIsoEpochSeconds((obj["dct:valid"] as? String).orEmpty())
 

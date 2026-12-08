@@ -24,6 +24,20 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-08-lcd-delay-reason-priority-toei-negation-and-jp-line-names",
+            date = "2026/12/08",
+            category = ChangeCategory.FIX,
+            title = "LCD/運行情報ボードで理由あり遅延を優先表示＋都営「遅延なし」誤判定修正＋相鉄直通・東武の英語路線名を日本語化",
+            summary = "①LCD運行情報および首都圏運行情報ボードの並び順を見直し、理由の記載がない「一部列車に最大約○分の遅れ」よりも、安全確認・人身事故・車両点検など明確な理由が記載された遅延路線（南武線・中央線等）を優先表示するようにしました。②都営交通などの「現在、１５分以上の遅延はありません。」が「遅延」の文字を含んでいたことで誤って遅延扱いになっていた不具合を修正し、平常運転へ正しく分類するようにしました。③英語表記になっていた相鉄直通線（SotetsuDirect → 相鉄線直通）・東武各支線（Sano / Koizumi / Kiryu / Utsunomiya / TobuSkytreeBranch 等）・JR東日本各支線の日本語路線名マッピングを追加しました。",
+            modifiedFiles = listOf(
+                "TrainLcdMonitor.kt",
+                "ServiceStatusBoard.kt",
+                "OdptPrivateRailRealtimeManager.kt",
+                "JrEastRealtimeManager.kt",
+                "TrainLcdPassingStationsTest.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-06-release-v1-2-1-and-prepare-script",
             date = "2026/12/06",
             category = ChangeCategory.FEATURE,

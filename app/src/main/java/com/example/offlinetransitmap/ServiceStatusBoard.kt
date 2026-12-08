@@ -140,6 +140,8 @@ internal fun resolveLineFocusCoordinate(lineName: String): Pair<Pair<Double, Dou
             lineName.contains("千代田") || lineName.contains("半蔵門") || lineName.contains("有楽町") ||
             lineName.contains("日比谷") || lineName.contains("南北") || lineName.contains("副都心") -> (35.6848 to 139.7661) to "大手町駅"
         lineName.contains("浅草") || lineName.contains("三田") || lineName.contains("大江戸") || lineName.contains("都営") -> (35.6896 to 139.7006) to "新宿駅"
+        lineName.contains("荒川") || lineName.contains("さくらトラム") -> (35.7524 to 139.7376) to "王子駅前"
+        lineName.contains("舎人") -> (35.7281 to 139.7706) to "日暮里駅"
         lineName.contains("つくば") -> (35.7495 to 139.8049) to "北千住駅"
         lineName.contains("多摩モノレール") -> (35.6980 to 139.4138) to "立川北駅"
         lineName.contains("西東京バス") -> (35.6565 to 139.3389) to "八王子駅北口"
@@ -305,15 +307,10 @@ internal fun buildMetroServiceStatusBoard(
         )
     }
 
-    // 優先度順ソート: 運転見合わせ → 遅延 → お知らせ → 平常運転
+    // 優先度順ソート: 運転見合わせ → 明確な理由がある遅延 → 理由なし一部列車遅延 → お知らせ → 平常運転
     val sorted = items.sortedWith(
         compareBy<MetroServiceLineItem> {
-            when (it.statusKind) {
-                "suspend" -> 0
-                "delay" -> 1
-                "info" -> 2
-                else -> 3
-            }
+            computeServiceStatusPriorityRank(it.statusKind, it.detailText)
         }.thenBy { it.category.ordinal }.thenBy { it.lineName }
     )
 

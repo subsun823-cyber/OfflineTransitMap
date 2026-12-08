@@ -2276,6 +2276,37 @@ private fun isLineMatchForLcd(a: String, b: String): Boolean {
     return na.length >= 2 && nb.length >= 2 && (na.contains(nb) || nb.contains(na))
 }
 
+/**
+ * 遅延・運行情報の本文に「明確な原因・事象」（人身事故・車両点検・安全確認・影響・ため等）が
+ * 記載されているかを判定する純粋関数。
+ * 「一部列車に最大約3分の遅れ（2本）」のような理由記載のない軽微な列車遅延サマリーより、
+ * 明確な事由のある公式遅延情報を LCD や運行情報ボードで優先表示するために使用する。
+ */
+internal fun hasExplicitDelayReason(detailText: String): Boolean {
+    val t = detailText.replace(" ", "").replace("　", "").trim()
+    if (t.isEmpty()) return false
+    val reasonKeywords = listOf(
+        "影響", "ため", "による", "より", "人身事故", "車両点検", "車両故障", "信号",
+        "安全確認", "踏切", "混雑", "お客様", "急病人", "救護", "荷物", "ドア",
+        "線路", "異音", "強風", "大雨", "大雪", "落雷", "停電", "倒木", "動物",
+        "支障", "故障", "トラブル", "規制", "直通", "折返し", "折り返し",
+        "事故", "点検", "確認", "見合わせ", "運休", "地震", "濃霧", "発煙", "火災",
+        "非常停止", "線路内", "立入", "立ち入り", "接触", "衝突", "輸送障害"
+    )
+    return reasonKeywords.any { t.contains(it) }
+}
+
+/**
+ * 運行情報の優先順位ランク（数値が小さいほど高優先）：
+ * 0 = 運転見合わせ / 1 = 明確な理由のある遅延 / 2 = 理由のない一部列車遅延 / 3 = お知らせ / 4 = 平常運転
+ */
+internal fun computeServiceStatusPriorityRank(statusKind: String, detailText: String): Int = when (statusKind) {
+    "suspend" -> 0
+    "delay" -> if (hasExplicitDelayReason(detailText)) 1 else 2
+    "info" -> 3
+    else -> 4
+}
+
 internal fun buildLcdServiceInfoSnapshot(
     jrStatuses: List<JrEastRealtimeManager.PublicLineStatus>,
     privateStatuses: List<OdptPrivateRailRealtimeManager.PrivateTrainInfoEntry>,
@@ -2381,14 +2412,8 @@ internal fun buildLcdServiceInfoSnapshot(
     if (disruptions.isNotEmpty()) {
         val sorted = disruptions.sortedWith(
             compareByDescending<LcdServiceStatusItem> { it.isCurrentOrTransferLine }
+                .thenBy { computeServiceStatusPriorityRank(it.statusKind, it.detailText) }
                 .thenByDescending { isTransferBadgeLine(it.lineName) }
-                .thenBy {
-                    when (it.statusKind) {
-                        "suspend" -> 0
-                        "delay" -> 1
-                        else -> 2
-                    }
-                }
         ).take(3)
         return LcdServiceInfoSnapshot(
             items = sorted,
