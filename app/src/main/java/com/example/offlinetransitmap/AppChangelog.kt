@@ -24,6 +24,16 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-08-departure-sheet-two-layer-and-ui-polish",
+            date = "2026/12/08",
+            category = ChangeCategory.UI,
+            title = "時刻表シートを二層式レイアウト（地図＋シート自動最適化・固定ヘッダー層＆固定ボトムバー層）へ整理",
+            summary = "①便詳細の残り停車駅が少なく全画面だと大きな余白が出る場合（6駅以下）に、自動で上半分クリアな地図＋下半分タイムラインの二層式（ハーフ表示）へ整えるスマート制御を導入し、前の経由地を展開した際は全画面へ滑らかに広がるよう改善しました。②二層式（ハーフ表示）時の背面暗転スクリムを0%にして地図をGoogleマップ同様に鮮明表示し、シート内部も「固定ヘッダー層（ドラッグバー・駅名/行先・時刻タブ）」「電車写真ウォーターマーク＋可読性スクリム付き本体層」「固定ボトムアクションバー層（発車一覧／地図と並べる⇄全画面で見る／経路）」の明快な層構造に整理しました。③長すぎる路線フィルターチップ名（「御殿場線特急（ふじ...」→「特急ふじさん」等）の自動短縮にも対応しました。",
+            modifiedFiles = listOf(
+                "DepartureSheet.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-08-google-maps-scale-departure-sheet-ui",
             date = "2026/12/08",
             category = ChangeCategory.UI,

@@ -63,6 +63,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -202,6 +203,23 @@ private fun stripLeadingVehicleEmoji(text: String): String =
         .removePrefix("🚌")
         .removePrefix("📡")
         .trim()
+
+/** フィルターチップ用に長すぎる括弧付き路線名をすっきり短縮（「御殿場線特急（ふじさん）」→「特急ふじさん」等） */
+internal fun formatShortLineChipName(rawName: String): String {
+    val trimmed = rawName.trim()
+    val parenMatch = Regex("（([^）]+)）|\\(([^)]+)\\)").find(trimmed)
+    if (trimmed.length > 10 && parenMatch != null) {
+        val inner = (parenMatch.groupValues[1].ifBlank { parenMatch.groupValues[2] }).trim()
+        val before = trimmed.substring(0, parenMatch.range.first).trim()
+        if (before.contains("特急") && inner.isNotBlank() && inner.length <= 8) {
+            return "特急$inner"
+        }
+        if (before.isNotBlank() && before.length <= 10) {
+            return before
+        }
+    }
+    return trimmed
+}
 
 // 実車・駅サインの駅ナンバリングに近い Helvetica Bold フォント
 private val StationNumberingFontFamily = FontFamily(
@@ -1225,6 +1243,27 @@ fun DepartureSheet(
         }
     }
 
+    val animateSheetTo: (Float) -> Unit = remember {
+        { targetPx ->
+            if (!isDismissing) {
+                settleJob?.cancel()
+                val clamped = targetPx.coerceIn(0f, latestSheetHeight)
+                settleJob = animScope.launch {
+                    animate(
+                        initialValue = sheetOffsetPx.floatValue,
+                        targetValue = clamped,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        )
+                    ) { value, _ ->
+                        sheetOffsetPx.floatValue = value
+                    }
+                }
+            }
+        }
+    }
+
     val animateDismiss: () -> Unit = remember {
         {
             if (!isDismissing) {
@@ -1438,13 +1477,14 @@ fun DepartureSheet(
                 }
             }
     ) {
-        // 背面スクリム（graphicsLayer の alpha のみ変化させ、再コンポーズゼロで地図をタップして閉じられる）
+        // 背面スクリム：二層式（ハーフ表示）時は地図を100%クリアに見せ、全画面側へ引き上げた時のみ穏やかに暗転（Google Maps準拠）
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val progress = (1f - (sheetOffsetPx.floatValue / latestSheetHeight.coerceAtLeast(1f))).coerceIn(0f, 1f)
-                    alpha = progress * 0.45f
+                    val half = latestHalfOffset.coerceAtLeast(1f)
+                    val overHalfProgress = ((half - sheetOffsetPx.floatValue) / half).coerceIn(0f, 1f)
+                    alpha = overHalfProgress * 0.34f
                 }
                 .background(Color.Black)
                 .clickable(
@@ -1454,7 +1494,14 @@ fun DepartureSheet(
                 )
         )
 
-        // フル高さで1回だけレイアウトし、graphicsLayer { translationY } のみで 120fps 移動する不透明シート（動的影再描画も廃止）
+        val headerTierBg = remember(baseSurface, isDark) {
+            if (isDark) Color(0xFF1A1D21).copy(alpha = 0.94f) else baseSurface.copy(alpha = 0.96f)
+        }
+        val bodyScrimOverlay = remember(isDark) {
+            if (isDark) Color(0xFF121518).copy(alpha = 0.34f) else Color.White.copy(alpha = 0.28f)
+        }
+
+        // フル高さで1回だけレイアウトし、graphicsLayer { translationY } のみで 120fps 移動する不透明シート
         Surface(
             shape = SheetTopRoundedShape,
             color = tintedSurface,
@@ -1471,12 +1518,18 @@ fun DepartureSheet(
         ) {
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    // 背景の電車写真ウォーターマークはシート最上部から最下部まで全面に維持（サイズ不変のため再計測ゼロ）
+                    // 背景の電車写真ウォーターマーク＋文字可読性を高める穏やかなオーバーレイ
                     TrainPhotoWatermark(
                         photoKey = photoKey,
                         modifier = Modifier.matchParentSize()
                     )
-
+                    if (photoKey != null) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(bodyScrimOverlay)
+                        )
+                    }
                     if (photoKey != null && targetLineColor != null && targetLineColor != 0L) {
                         Box(
                             modifier = Modifier
@@ -1486,62 +1539,68 @@ fun DepartureSheet(
                     }
 
                     Column(modifier = Modifier.fillMaxSize()) {
-                        // Google Maps 風のミニマルな中央ドラッグバー（外側Boxのスクリーン座標トラッカーで1:1追従）
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 10.dp, bottom = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(38.dp)
-                                    .height(4.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.34f))
-                            )
-                        }
-
                         val detail = selected
                         if (detail == null) {
-                            // 1. Google Maps 風 駅名ヘッダー（左にクリーンな駅名、右に丸型閉じるボタン）
-                            val displayStationTitle = if (railLines.isNotEmpty() && !stationName.endsWith("駅")) {
-                                "${stationName}駅"
-                            } else {
-                                stationName
-                            }
-                            Row(
+                            // ── 上層（固定ヘッダー層）：背景を整理して駅名・アクション・路線フィルタをクッキリ分離 ──
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 20.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .background(headerTierBg)
                             ) {
-                                Text(
-                                    text = displayStationTitle,
-                                    fontSize = 25.sp,
-                                    lineHeight = 31.sp,
-                                    fontWeight = FontWeight.Normal,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Surface(
-                                    onClick = animateDismiss,
-                                    shape = CircleShape,
-                                    color = closeBtnBg,
-                                    modifier = Modifier.size(40.dp)
+                                // Google Maps 風のミニマルな中央ドラッグバー
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 10.dp, bottom = 6.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Default.Close,
-                                            contentDescription = "閉じる",
-                                            tint = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.size(21.dp)
-                                        )
+                                    Box(
+                                        modifier = Modifier
+                                            .width(38.dp)
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.36f))
+                                    )
+                                }
+
+                                // 1. Google Maps 風 駅名ヘッダー（左にクリーンな駅名、右に丸型閉じるボタン）
+                                val displayStationTitle = if (railLines.isNotEmpty() && !stationName.endsWith("駅")) {
+                                    "${stationName}駅"
+                                } else {
+                                    stationName
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 20.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = displayStationTitle,
+                                        fontSize = 25.sp,
+                                        lineHeight = 31.sp,
+                                        fontWeight = FontWeight.Normal,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Surface(
+                                        onClick = animateDismiss,
+                                        shape = CircleShape,
+                                        color = closeBtnBg,
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "閉じる",
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(21.dp)
+                                            )
+                                        }
                                     }
                                 }
-                            }
 
                             // 2. Google Maps 風 アクションピルバー（固定3件なので軽量な horizontalScroll Row を使用）
                             Row(
@@ -1682,10 +1741,10 @@ fun DepartureSheet(
                                         ) {
                                             Text(
                                                 text = "すべて",
-                                                fontSize = 12.sp,
+                                                fontSize = 13.sp,
                                                 fontWeight = if (allSelected) FontWeight.SemiBold else FontWeight.Normal,
                                                 color = if (allSelected) gmOnAquaPill else MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.5.dp)
                                             )
                                         }
                                     }
@@ -1699,6 +1758,7 @@ fun DepartureSheet(
                                         val onLineColor = remember(lineColor) {
                                             if (lineColor.luminance() > 0.55f) Color(0xFF1F1F1F) else Color.White
                                         }
+                                        val chipLabel = remember(line.name) { formatShortLineChipName(line.name) }
                                         Surface(
                                             onClick = { onSelectLine(if (isSelected) null else line.name) },
                                             shape = PillShape,
@@ -1706,9 +1766,9 @@ fun DepartureSheet(
                                             border = if (isSelected) null else BorderStroke(0.8.dp, hairlineColor)
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.5.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
                                                 if (!isSelected) {
                                                     Box(
@@ -1719,10 +1779,10 @@ fun DepartureSheet(
                                                     )
                                                 }
                                                 Text(
-                                                    text = line.name,
+                                                    text = chipLabel,
                                                     color = if (isSelected) onLineColor else MaterialTheme.colorScheme.onSurface,
                                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                                    fontSize = 12.sp,
+                                                    fontSize = 13.sp,
                                                     maxLines = 1
                                                 )
                                                 if (isSelected) {
@@ -1730,7 +1790,7 @@ fun DepartureSheet(
                                                         imageVector = Icons.Default.Close,
                                                         contentDescription = "選択解除",
                                                         tint = onLineColor,
-                                                        modifier = Modifier.size(13.dp)
+                                                        modifier = Modifier.size(14.dp)
                                                     )
                                                 }
                                             }
@@ -1740,6 +1800,7 @@ fun DepartureSheet(
                             }
 
                             HorizontalDivider(color = hairlineColor)
+                            } // 上層（固定ヘッダー層）終了
 
                             if (activeTab == TimetableViewTab.FULL_DIAGRAM && hasFullDayLoader) {
                                 OfflineFullDayTimetableView(
@@ -1852,6 +1913,27 @@ fun DepartureSheet(
                                 }.getOrElse { emptyList() }
                             }
                             if (tripStops == null) {
+                                // ローディング中も上層ヘッダーのドラッグバーを維持
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(headerTierBg)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 10.dp, bottom = 6.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(38.dp)
+                                                .height(4.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.36f))
+                                        )
+                                    }
+                                }
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1886,15 +1968,25 @@ fun DepartureSheet(
                                             .take(10)
                                     }
                                 }
+                                val isCurrentlyExpanded by remember {
+                                    derivedStateOf { sheetOffsetPx.floatValue < latestHalfOffset * 0.5f }
+                                }
                                 TripDetailContent(
                                     departure = detail,
                                     stationName = stationName,
                                     stops = tripStops ?: emptyList(),
                                     siblingDepartures = siblingDepartures,
+                                    headerTierBg = headerTierBg,
                                     closeBtnBg = closeBtnBg,
+                                    gmAquaPillBg = gmAquaPillBg,
+                                    gmOnAquaPill = gmOnAquaPill,
                                     isDark = isDark,
+                                    isSheetExpanded = isCurrentlyExpanded,
                                     stopsListState = stopsListState,
                                     onSelectSibling = { dep -> selected = dep },
+                                    onRequestTwoLayerHalf = { animateSheetTo(latestHalfOffset) },
+                                    onRequestFullExpand = { animateSheetTo(0f) },
+                                    onNavigateToStation = onNavigateToStation,
                                     onBack = { selected = null }
                                 )
                             }
@@ -2399,22 +2491,37 @@ fun DepartureRow(d: Departure, minutes: Long, stationName: String = "", onClick:
     )
 }
 
-// Google Maps 準拠の便詳細ビュー（路線記号・行先ヘッダー・発車時刻切替タブ・太めカプセル縦線タイムライン・事業者フッター）
+// Google Maps 準拠の二層式便詳細ビュー（上層：固定ヘッダー＋時刻切替タブ / 中層：太めカプセル縦線タイムライン / 下層：固定アクションバー）
 @Composable
 private fun ColumnScope.TripDetailContent(
     departure: Departure,
     stationName: String,
     stops: List<TripStop>,
     siblingDepartures: List<Departure>,
+    headerTierBg: Color,
     closeBtnBg: Color,
+    gmAquaPillBg: Color,
+    gmOnAquaPill: Color,
     isDark: Boolean,
+    isSheetExpanded: Boolean,
     stopsListState: LazyListState,
     onSelectSibling: (Departure) -> Unit,
+    onRequestTwoLayerHalf: () -> Unit,
+    onRequestFullExpand: () -> Unit,
+    onNavigateToStation: (() -> Unit)?,
     onBack: () -> Unit
 ) {
     var showPrevious by remember(departure.tripNo, departure.time) { mutableStateOf(false) }
     val boardIndex = remember(stops, departure.seq) {
         stops.indexOfFirst { it.seq == departure.seq }.coerceAtLeast(0)
+    }
+    val remainingStopCount = (stops.size - boardIndex).coerceAtLeast(0)
+
+    // 停車駅数が少なく全画面だと下に大きな余白が出る場合（例: 6駅以下）、自動で Google Maps 風の二層式（地図＋ハーフシート）へ整える
+    LaunchedEffect(departure.tripNo, departure.time, remainingStopCount) {
+        if (remainingStopCount in 1..6 && !showPrevious) {
+            onRequestTwoLayerHalf()
+        }
     }
     val stopRowUis = remember(stops, showPrevious, boardIndex, departure) {
         val shown = if (showPrevious) stops else stops.drop(boardIndex)
@@ -2493,240 +2600,276 @@ private fun ColumnScope.TripDetailContent(
     val gmRed = if (isDark) Color(0xFFF28B82) else Color(0xFFD93025)
     val hairlineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.42f else 0.55f)
 
-    // 1. Google Maps 風 ゆったりヘッダー（左：[CB][御殿場線] 国府津行 / 右：丸型 × ボタンで一覧へ戻る）
-    Row(
+    // ── 上層（固定ヘッダー層）：背景を整理してヘッダー・時刻切替タブをタイムライン本体とクッキリ二層分離 ──
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 16.dp, top = 4.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .background(headerTierBg)
     ) {
-        Row(
-            modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            LineSymbolBadgeResolved(
-                spec = lineCodeSpec,
-                lineColor = lineColor,
-                isBus = departure.isBus,
-                badgeSize = 28.dp
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = departure.lineName,
-                color = badgeTextColor,
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
-                lineHeight = 18.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .widthIn(max = 156.dp)
-                    .background(lineColor, LinePillShape)
-                    .padding(horizontal = 10.dp, vertical = 3.5.dp)
-            )
-            Spacer(Modifier.width(9.dp))
-            Text(
-                text = displayHeadsign,
-                fontSize = 21.sp,
-                lineHeight = 26.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-        }
-        Spacer(Modifier.width(10.dp))
-        Surface(
-            onClick = onBack,
-            shape = CircleShape,
-            color = closeBtnBg,
-            modifier = Modifier.size(40.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "発車一覧に戻る",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(21.dp)
-                )
-            }
-        }
-    }
-
-    // 2. 「松田駅 発 · 4両編成 · 普通」サブタイトル行
-    val displayBoardStation = if (!departure.isBus && !stationName.endsWith("駅")) "${stationName}駅" else stationName
-    val trainMeta = remember(departure, stationName) {
-        buildList {
-            if (departure.platform.isNotBlank()) add(departure.platform)
-            val effectiveCars = resolveEffectiveCarCount(departure, stationName)
-            if (effectiveCars != null && effectiveCars > 0 && !departure.isBus) add("${effectiveCars}両編成")
-            if (departure.vehicleLabel.isNotBlank()) {
-                add(if (departure.isBus) "${departure.vehicleLabel}号車" else "列車 ${departure.vehicleLabel}")
-            }
-        }.joinToString(" · ")
-    }
-    val subText = if (trainMeta.isNotBlank()) "$displayBoardStation 発 · $trainMeta" else "$displayBoardStation 発"
-    val cleanType = remember(departure.trainType) { cleanTrainType(departure.trainType) }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 12.dp)
-    ) {
-        Text(
-            text = subText,
-            fontSize = 14.sp,
-            lineHeight = 19.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        if (cleanType.isNotBlank() && !departure.isBus) {
-            Text(
-                text = " · ",
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            TrainTypeText(trainType = cleanType, isDark = isDark)
-        }
-    }
-
-    // 3. Google Maps 風 発車時刻切替タブバー（同一路線・同一行先の直近便を横並びタブでワンタップ切替）
-    if (siblingDepartures.size >= 2) {
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 4.dp)
-        ) {
-            items(
-                items = siblingDepartures,
-                key = { "tab_${it.tripNo}_${it.time}" }
-            ) { sib ->
-                val isSelectedTab = sib.tripNo == departure.tripNo && sib.time == departure.time
-                val tabTime = remember(sib.time) { formatTime(sib.time) }
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .widthIn(min = 96.dp)
-                        .clickable { if (!isSelectedTab) onSelectSibling(sib) }
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .height(44.dp)
-                            .padding(horizontal = 16.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = tabTime,
-                            fontSize = 15.5.sp,
-                            fontWeight = if (isSelectedTab) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (isSelectedTab) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .width(88.dp)
-                            .height(3.dp)
-                            .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
-                            .background(if (isSelectedTab) gmTeal else Color.Transparent)
-                    )
-                }
-            }
-        }
-    }
-
-    // リアルタイム運行状況バナー（Google Maps スタイル）
-    if (departure.isRealtime) {
-        val effectiveDelayMin = stops.firstOrNull { it.seq == departure.seq }?.delayMinutes ?: departure.delayMinutes
-        val isDelayed = effectiveDelayMin >= 1
-        val hasAlert = !departure.realtimeAlertText.isNullOrBlank()
-        val isWarning = isDelayed || hasAlert
-        val badgeBg = if (isWarning) {
-            if (isDark) Color(0xFF471B19) else Color(0xFFFCE8E6)
-        } else {
-            if (isDark) Color(0xFF143521) else Color(0xFFE6F4EA)
-        }
-        val badgeFg = if (isWarning) gmRed else gmGreen
-        val statusHeadline = when {
-            effectiveDelayMin >= 1 -> "リアルタイム運行情報 · 約${effectiveDelayMin}分遅れ"
-            effectiveDelayMin <= -1 -> "リアルタイム運行情報 · 約${kotlin.math.abs(effectiveDelayMin)}分早発"
-            hasAlert -> "リアルタイム運行情報 · 遅れ・運行情報あり"
-            else -> "リアルタイム運行情報 · 定刻通り運行中"
-        }
-        val cleanStatus = remember(departure.realtimeVehicleStatus) {
-            stripLeadingVehicleEmoji(departure.realtimeVehicleStatus)
-        }
-        Column(
+        // 中央ドラッグバー
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 6.dp)
-                .background(badgeBg, RoundedCornerShape(10.dp))
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(top = 10.dp, bottom = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(38.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.36f))
+            )
+        }
+
+        // 1. Google Maps 風 ゆったりヘッダー（左：[CB][御殿場線] 国府津行 / 右：丸型 × ボタンで一覧へ戻る）
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 16.dp, top = 4.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                RealtimeSignalGlyph(color = badgeFg, size = 13.dp)
+                LineSymbolBadgeResolved(
+                    spec = lineCodeSpec,
+                    lineColor = lineColor,
+                    isBus = departure.isBus,
+                    badgeSize = 28.dp
+                )
+                Spacer(Modifier.width(8.dp))
                 Text(
-                    text = statusHeadline,
-                    style = MaterialTheme.typography.labelLarge,
+                    text = departure.lineName,
+                    color = badgeTextColor,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    lineHeight = 18.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .widthIn(max = 156.dp)
+                        .background(lineColor, LinePillShape)
+                        .padding(horizontal = 10.dp, vertical = 3.5.dp)
+                )
+                Spacer(Modifier.width(9.dp))
+                Text(
+                    text = displayHeadsign,
+                    fontSize = 21.sp,
+                    lineHeight = 26.sp,
                     fontWeight = FontWeight.Medium,
-                    color = badgeFg
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
             }
-            if (cleanStatus.isNotBlank()) {
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = cleanStatus,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            if (!departure.realtimeAlertText.isNullOrBlank()) {
-                Spacer(Modifier.height(3.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
+            Spacer(Modifier.width(10.dp))
+            Surface(
+                onClick = onBack,
+                shape = CircleShape,
+                color = closeBtnBg,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Default.Warning,
-                        contentDescription = null,
-                        tint = gmRed,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = departure.realtimeAlertText,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = gmRed
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "発車一覧に戻る",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
             }
         }
-    }
 
-    HorizontalDivider(color = hairlineColor)
+        // 2. 「松田駅 発 · 4両編成 · 普通」サブタイトル行
+        val displayBoardStation = if (!departure.isBus && !stationName.endsWith("駅")) "${stationName}駅" else stationName
+        val trainMeta = remember(departure, stationName) {
+            buildList {
+                if (departure.platform.isNotBlank()) add(departure.platform)
+                val effectiveCars = resolveEffectiveCarCount(departure, stationName)
+                if (effectiveCars != null && effectiveCars > 0 && !departure.isBus) add("${effectiveCars}両編成")
+                if (departure.vehicleLabel.isNotBlank()) {
+                    add(if (departure.isBus) "${departure.vehicleLabel}号車" else "列車 ${departure.vehicleLabel}")
+                }
+            }.joinToString(" · ")
+        }
+        val subText = if (trainMeta.isNotBlank()) "$displayBoardStation 発 · $trainMeta" else "$displayBoardStation 発"
+        val cleanType = remember(departure.trainType) { cleanTrainType(departure.trainType) }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 10.dp)
+        ) {
+            Text(
+                text = subText,
+                fontSize = 14.sp,
+                lineHeight = 19.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (cleanType.isNotBlank() && !departure.isBus) {
+                Text(
+                    text = " · ",
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TrainTypeText(trainType = cleanType, isDark = isDark)
+            }
+        }
+
+        // 3. Google Maps 風 発車時刻切替タブバー（同一路線・同一行先の直近便を横並びタブでワンタップ切替）
+        if (siblingDepartures.size >= 2) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 4.dp)
+            ) {
+                items(
+                    items = siblingDepartures,
+                    key = { "tab_${it.tripNo}_${it.time}" }
+                ) { sib ->
+                    val isSelectedTab = sib.tripNo == departure.tripNo && sib.time == departure.time
+                    val tabTime = remember(sib.time) { formatTime(sib.time) }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .widthIn(min = 96.dp)
+                            .clickable { if (!isSelectedTab) onSelectSibling(sib) }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .height(44.dp)
+                                .padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = tabTime,
+                                fontSize = 15.5.sp,
+                                fontWeight = if (isSelectedTab) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isSelectedTab) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(88.dp)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                                .background(if (isSelectedTab) gmTeal else Color.Transparent)
+                        )
+                    }
+                }
+            }
+        }
+
+        // リアルタイム運行状況バナー（Google Maps スタイル）
+        if (departure.isRealtime) {
+            val effectiveDelayMin = stops.firstOrNull { it.seq == departure.seq }?.delayMinutes ?: departure.delayMinutes
+            val isDelayed = effectiveDelayMin >= 1
+            val hasAlert = !departure.realtimeAlertText.isNullOrBlank()
+            val isWarning = isDelayed || hasAlert
+            val badgeBg = if (isWarning) {
+                if (isDark) Color(0xFF471B19) else Color(0xFFFCE8E6)
+            } else {
+                if (isDark) Color(0xFF143521) else Color(0xFFE6F4EA)
+            }
+            val badgeFg = if (isWarning) gmRed else gmGreen
+            val statusHeadline = when {
+                effectiveDelayMin >= 1 -> "リアルタイム運行情報 · 約${effectiveDelayMin}分遅れ"
+                effectiveDelayMin <= -1 -> "リアルタイム運行情報 · 約${kotlin.math.abs(effectiveDelayMin)}分早発"
+                hasAlert -> "リアルタイム運行情報 · 遅れ・運行情報あり"
+                else -> "リアルタイム運行情報 · 定刻通り運行中"
+            }
+            val cleanStatus = remember(departure.realtimeVehicleStatus) {
+                stripLeadingVehicleEmoji(departure.realtimeVehicleStatus)
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
+                    .background(badgeBg, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    RealtimeSignalGlyph(color = badgeFg, size = 13.dp)
+                    Text(
+                        text = statusHeadline,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = badgeFg
+                    )
+                }
+                if (cleanStatus.isNotBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = cleanStatus,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                if (!departure.realtimeAlertText.isNullOrBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = gmRed,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = departure.realtimeAlertText,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = gmRed
+                        )
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(color = hairlineColor)
+    } // 上層（固定ヘッダー層）終了
 
     if (stops.isEmpty()) {
-        Text(
-            text = "この便の詳細情報がありません",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp)
-        )
-    } else {
-        LazyColumn(
-            state = stopsListState,
-            contentPadding = PaddingValues(bottom = 32.dp),
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .navigationBarsPadding()
         ) {
-            // Google Maps 風「∨ 前の経由地を表示」行（リスト先頭に自然な余白で配置）
+            Text(
+                text = "この便の詳細情報がありません",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp)
+            )
+        }
+    } else {
+        LazyColumn(
+            state = stopsListState,
+            contentPadding = PaddingValues(bottom = 16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        ) {
+            // Google Maps 風「∨ 前の経由地を表示」行（展開時は全画面、折りたたみ時は少数駅なら二層式ハーフへ自動調整）
             if (boardIndex > 0) {
                 item(key = "prev_stops_toggle", contentType = "prev_toggle") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { showPrevious = !showPrevious }
+                            .clickable {
+                                val nextShow = !showPrevious
+                                showPrevious = nextShow
+                                if (nextShow && stops.size > 6) {
+                                    onRequestFullExpand()
+                                } else if (!nextShow && remainingStopCount <= 6) {
+                                    onRequestTwoLayerHalf()
+                                }
+                            }
                             .padding(horizontal = 20.dp, vertical = 15.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -2772,7 +2915,7 @@ private fun ColumnScope.TripDetailContent(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 8.dp),
+                            .padding(top = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         HorizontalDivider(
@@ -2784,7 +2927,104 @@ private fun ColumnScope.TripDetailContent(
                             fontSize = 14.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = gmTeal,
-                            modifier = Modifier.padding(vertical = 20.dp)
+                            modifier = Modifier.padding(vertical = 18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // ── 下層（Google Maps 準拠 固定ボトムアクションバー）：画面下部に余白があっても締まった二層UIを維持 ──
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(headerTierBg)
+            .navigationBarsPadding()
+    ) {
+        HorizontalDivider(color = hairlineColor)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                onClick = onBack,
+                shape = PillShape,
+                color = gmAquaPillBg,
+                modifier = Modifier.height(38.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 15.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = null,
+                        tint = gmOnAquaPill,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "発車一覧",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = gmOnAquaPill
+                    )
+                }
+            }
+            Surface(
+                onClick = {
+                    if (isSheetExpanded) onRequestTwoLayerHalf() else onRequestFullExpand()
+                },
+                shape = PillShape,
+                color = gmAquaPillBg,
+                modifier = Modifier.height(38.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 15.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isSheetExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+                        contentDescription = null,
+                        tint = gmOnAquaPill,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = if (isSheetExpanded) "地図と並べる" else "全画面で見る",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = gmOnAquaPill
+                    )
+                }
+            }
+            if (onNavigateToStation != null) {
+                Surface(
+                    onClick = onNavigateToStation,
+                    shape = PillShape,
+                    color = gmAquaPillBg,
+                    modifier = Modifier.height(38.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 15.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        DirectionsDiamondGlyph(
+                            tint = gmOnAquaPill,
+                            cutoutColor = gmAquaPillBg,
+                            size = 16.dp
+                        )
+                        Text(
+                            text = "経路",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = gmOnAquaPill
                         )
                     }
                 }
