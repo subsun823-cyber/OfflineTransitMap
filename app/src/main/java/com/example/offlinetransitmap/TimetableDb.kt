@@ -328,6 +328,10 @@ class TimetableDb private constructor(val db: SQLiteDatabase) {
                 services.remove("JR_CENTRAL_TOKAIDO:WEEKDAY")
                 services.add("JR_CENTRAL_TOKAIDO:HOLIDAY")
             }
+            if (services.contains("SHIZUOKA_RAIL:WEEKDAY")) {
+                services.remove("SHIZUOKA_RAIL:WEEKDAY")
+                services.add("SHIZUOKA_RAIL:HOLIDAY")
+            }
         }
         val frozen = services.toSet()
         if (activeServicesCache.size > 32) activeServicesCache.clear()

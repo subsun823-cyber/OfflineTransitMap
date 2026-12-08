@@ -22,6 +22,7 @@ internal object KeioDatabase {
     const val CHUO_MAIN_PREFIX = "JR_CHUO_EXT:"
     const val IBARAKI_PREFIX = "IBARAKI_EXT:"
     const val JR_CENTRAL_TOKAIDO_PREFIX = "JR_CENTRAL_TOKAIDO:"
+    const val SHIZUOKA_RAIL_PREFIX = "SHIZUOKA_RAIL:"
 
     val ALL_BUNDLES: List<Pair<String, String>> = listOf(
         "keio" to KEIO_PREFIX,
@@ -37,7 +38,8 @@ internal object KeioDatabase {
         "keikyu" to KEIKYU_PREFIX,
         "chuo_main" to CHUO_MAIN_PREFIX,
         "ibaraki" to IBARAKI_PREFIX,
-        "jr_central_tokaido" to JR_CENTRAL_TOKAIDO_PREFIX
+        "jr_central_tokaido" to JR_CENTRAL_TOKAIDO_PREFIX,
+        "shizuoka_rail" to SHIZUOKA_RAIL_PREFIX
     )
 
     private val SAFE_PREFIX_REGEX = Regex("^[A-Za-z0-9_.-]+:$")
@@ -69,6 +71,7 @@ internal object KeioDatabase {
         CHUO_MAIN_PREFIX -> "JR東日本(中央本線)"
         IBARAKI_PREFIX -> "茨城県鉄道・バス"
         JR_CENTRAL_TOKAIDO_PREFIX -> "JR東海(東海道本線)"
+        SHIZUOKA_RAIL_PREFIX -> "静岡県・周辺私鉄・JR線"
         "GTFS_NISHITOKYO_BUS:" -> "西東京バス"
         "GTFS_TOEI_BUS:" -> "都営バス"
         "GTFS_KANTETSU_BUS:" -> "関東鉄道バス"
@@ -203,7 +206,7 @@ internal object KeioDatabase {
         openDb(file).use { db ->
             val exists = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_data'", null).use { it.moveToFirst() }
             val marked = exists && db.rawQuery("SELECT 1 FROM app_data WHERE key='base.keio_only' AND value='true'", null).use { it.moveToFirst() }
-            marked && !db.rawQuery("SELECT 1 FROM routes WHERE substr(route_id,1,${PREFIX.length}) != '$PREFIX' AND substr(route_id,1,${BUS_PREFIX.length}) != '$BUS_PREFIX' AND substr(route_id,1,${ODAKYU_PREFIX.length}) != '$ODAKYU_PREFIX' AND substr(route_id,1,${TOKYO_METRO_PREFIX.length}) != '$TOKYO_METRO_PREFIX' AND substr(route_id,1,${SEIBU_PREFIX.length}) != '$SEIBU_PREFIX' AND substr(route_id,1,${TOBU_PREFIX.length}) != '$TOBU_PREFIX' AND substr(route_id,1,${TOBU_BUS_PREFIX.length}) != '$TOBU_BUS_PREFIX' AND substr(route_id,1,${TOKYU_PREFIX.length}) != '$TOKYU_PREFIX' AND substr(route_id,1,${TOEI_PREFIX.length}) != '$TOEI_PREFIX' AND substr(route_id,1,${KANACHU_BUS_PREFIX.length}) != '$KANACHU_BUS_PREFIX' AND substr(route_id,1,${KEIKYU_PREFIX.length}) != '$KEIKYU_PREFIX' AND substr(route_id,1,${CHUO_MAIN_PREFIX.length}) != '$CHUO_MAIN_PREFIX' AND substr(route_id,1,${IBARAKI_PREFIX.length}) != '$IBARAKI_PREFIX' AND substr(route_id,1,${JR_CENTRAL_TOKAIDO_PREFIX.length}) != '$JR_CENTRAL_TOKAIDO_PREFIX' LIMIT 1", null).use { it.moveToFirst() }
+            marked && !db.rawQuery("SELECT 1 FROM routes WHERE substr(route_id,1,${PREFIX.length}) != '$PREFIX' AND substr(route_id,1,${BUS_PREFIX.length}) != '$BUS_PREFIX' AND substr(route_id,1,${ODAKYU_PREFIX.length}) != '$ODAKYU_PREFIX' AND substr(route_id,1,${TOKYO_METRO_PREFIX.length}) != '$TOKYO_METRO_PREFIX' AND substr(route_id,1,${SEIBU_PREFIX.length}) != '$SEIBU_PREFIX' AND substr(route_id,1,${TOBU_PREFIX.length}) != '$TOBU_PREFIX' AND substr(route_id,1,${TOBU_BUS_PREFIX.length}) != '$TOBU_BUS_PREFIX' AND substr(route_id,1,${TOKYU_PREFIX.length}) != '$TOKYU_PREFIX' AND substr(route_id,1,${TOEI_PREFIX.length}) != '$TOEI_PREFIX' AND substr(route_id,1,${KANACHU_BUS_PREFIX.length}) != '$KANACHU_BUS_PREFIX' AND substr(route_id,1,${KEIKYU_PREFIX.length}) != '$KEIKYU_PREFIX' AND substr(route_id,1,${CHUO_MAIN_PREFIX.length}) != '$CHUO_MAIN_PREFIX' AND substr(route_id,1,${IBARAKI_PREFIX.length}) != '$IBARAKI_PREFIX' AND substr(route_id,1,${JR_CENTRAL_TOKAIDO_PREFIX.length}) != '$JR_CENTRAL_TOKAIDO_PREFIX' AND substr(route_id,1,${SHIZUOKA_RAIL_PREFIX.length}) != '$SHIZUOKA_RAIL_PREFIX' LIMIT 1", null).use { it.moveToFirst() }
         }
     }.getOrDefault(false)
 

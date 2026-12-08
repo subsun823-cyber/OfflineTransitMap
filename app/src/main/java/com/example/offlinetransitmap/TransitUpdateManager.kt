@@ -559,6 +559,7 @@ internal object TransitUpdateManager {
                         KeioDatabase.KEIO_PREFIX -> appData["keio.live_revision"]
                         KeioDatabase.CHUO_MAIN_PREFIX -> appData["chuo_main.live_revision"]
                         KeioDatabase.JR_CENTRAL_TOKAIDO_PREFIX -> appData["jr_central_tokaido.live_revision"]
+                        KeioDatabase.SHIZUOKA_RAIL_PREFIX -> appData["shizuoka_rail.live_revision"]
                         else -> null
                     }
                     val verStr = liveRev?.takeIf { it.isNotBlank() }

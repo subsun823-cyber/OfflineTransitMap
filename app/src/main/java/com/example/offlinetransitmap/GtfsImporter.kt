@@ -521,6 +521,7 @@ internal object GtfsFeedParser {
         KeioDatabase.CHUO_MAIN_PREFIX -> "chuo_main.version"
         KeioDatabase.IBARAKI_PREFIX -> "ibaraki.version"
         KeioDatabase.JR_CENTRAL_TOKAIDO_PREFIX -> "jr_central_tokaido.version"
+        KeioDatabase.SHIZUOKA_RAIL_PREFIX -> "shizuoka_rail.version"
         else -> "${prefix.trimEnd(':').lowercase()}.version"
     }
 

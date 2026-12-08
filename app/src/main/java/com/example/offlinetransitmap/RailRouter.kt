@@ -23,7 +23,7 @@ class RailRouter(private val db: SQLiteDatabase) {
     companion object {
         private const val TAG = "RailRouter"
         private const val DB_NAME = "railways.db"
-        private const val RAILWAYS_DB_VERSION = 3
+        private const val RAILWAYS_DB_VERSION = 4
         private const val GRID_CELL_DEG = 0.01 // 約1.1km
 
         @Volatile

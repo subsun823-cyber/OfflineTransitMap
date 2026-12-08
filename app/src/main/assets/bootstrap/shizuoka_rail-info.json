@@ -1,0 +1,25 @@
+{
+  "prefix": "SHIZUOKA_RAIL:",
+  "sourceSha256": "5c803d0d23c9452b09c830140c8db71f0b56e7210ae710dfdafa3f5efdc4f02c",
+  "feedVersion": "202612082226",
+  "startDate": 20260314,
+  "endDate": 20270312,
+  "note": "静岡県内＆周辺接続12路線（御殿場線・身延線・伊豆急行・駿豆線・静岡鉄道・岳南電車・大井川鐵道・天竜浜名湖鉄道・遠州鉄道・富士急行・箱根登山電車・大雄山線）実ダイヤ収録",
+  "counts": {
+    "meta": 1,
+    "feeds": 1,
+    "stations": 230,
+    "stops": 230,
+    "routes": 17,
+    "trips": 3024,
+    "stop_times": 39396,
+    "calendar": 2,
+    "calendar_dates": 0,
+    "fares": 7762,
+    "station_operators": 230,
+    "app_data": 2
+  },
+  "stationGroups": 228,
+  "size": 4894720,
+  "sha256": "5c803d0d23c9452b09c830140c8db71f0b56e7210ae710dfdafa3f5efdc4f02c"
+}

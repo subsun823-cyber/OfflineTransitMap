@@ -886,6 +886,11 @@ class RouteSearcher(private val db: SQLiteDatabase) {
                 excludedServices.add("JR_CENTRAL_TOKAIDO:WEEKDAY")
                 services.add("JR_CENTRAL_TOKAIDO:HOLIDAY")
             }
+            if (isWeekdayHoliday && services.contains("SHIZUOKA_RAIL:WEEKDAY")) {
+                services.remove("SHIZUOKA_RAIL:WEEKDAY")
+                excludedServices.add("SHIZUOKA_RAIL:WEEKDAY")
+                services.add("SHIZUOKA_RAIL:HOLIDAY")
+            }
 
             // 3. trips テーブルにのみ存在する拡張 service_id がある場合の曜日別救済（祝日に除外された平日サービスは復活させない）
             val useHolidayMode = isWeekend || isWeekdayHoliday
@@ -946,6 +951,7 @@ class RouteSearcher(private val db: SQLiteDatabase) {
         trainType: String
     ): Boolean {
         if (routeId.endsWith(":extra-fare") ||
+            routeId.endsWith("_LTD_EXP") ||
             routeId == "JR_CHUO_EXT:CHUO_LTD_EXP" ||
             routeId == "JR_CENTRAL_TOKAIDO:TOKAIDO_LTD_EXP" ||
             routeId == "JR_CENTRAL_TOKAIDO:TOKAIDO_LINER" ||

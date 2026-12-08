@@ -24,6 +24,25 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-08-shizuoka-rail-12-lines-and-railways-db-expansion",
+            date = "2026/12/08",
+            category = ChangeCategory.FEATURE,
+            title = "静岡県＆周辺接続12路線（3,024便・230駅）の実ダイヤ収録＋railways.db 静岡・山梨・伊豆線路データを完全拡充",
+            summary = "①従来は東海道本線（熱海〜豊橋）と伊東線のみだった静岡エリアに、未収録だった12路線（JR御殿場線・JR身延線・伊豆急行線・伊豆箱根鉄道駿豆線・静岡鉄道静岡清水線・岳南電車・大井川鐵道大井川本線・天竜浜名湖鉄道・遠州鉄道・富士急行線・箱根登山電車・伊豆箱根鉄道大雄山線）の平日／土休日実ダイヤ・230駅・3,024便・39,396停車時刻・運賃テーブルを収録したオフラインバンドル（shizuoka_rail.bundle / 616KB）を新規追加しました。特急ふじさん・ふじかわ・踊り子・富士回遊の有料特急判定および祝日ダイヤ自動同期にも対応しています。②従来静岡駅以西と伊豆半島南半・身延線が欠落していた線路DB（railways.db）へ OpenStreetMap の静岡・山梨・伊豆・箱根線路ジオメトリ（+24,720ノード・+28,588エッジ）を統合し、熱海〜豊橋および新設12路線すべてが実線路沿いに描画されるようにしました。",
+            modifiedFiles = listOf(
+                "shizuoka_rail.bundle",
+                "shizuoka_rail-info.json",
+                "railways.db",
+                "KeioDatabase.kt",
+                "GtfsImporter.kt",
+                "RouteSearch.kt",
+                "TimetableDb.kt",
+                "TransitUpdateManager.kt",
+                "RailRouter.kt",
+                "tools/build_shizuoka_rail_data.py"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-08-rebuild-bus-roads-db-and-bus-router",
             date = "2026/12/08",
             category = ChangeCategory.MAP,
