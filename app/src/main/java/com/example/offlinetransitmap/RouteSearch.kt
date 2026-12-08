@@ -90,7 +90,7 @@ internal fun resolveOperatorBucket(routeId: String, operator: String, lineName: 
     val op = operator.trim()
     val rid = routeId.trim()
     val ln = lineName.trim()
-    if (op.contains("バス") || ln.contains("バス") || rid.startsWith("NT_") || rid.contains("Bus", ignoreCase = true)) {
+    if (BusRouter.isBusTransitLeg(lineName = ln, operatorLabel = op, routeId = rid)) {
         return OP_BUS
     }
     return when {
@@ -265,11 +265,11 @@ class RouteSearcher(private val db: SQLiteDatabase) {
             }
         }
 
-        // 停留所間の補間結果キャッシュ (上限300件のLRUキャッシュでメモリ肥大化を完全防止)
+        // 停留所間の補間結果キャッシュ (上限2000件のLRUキャッシュで西東京バス等の長距離系統も高速化)
         private val busSegmentCache = java.util.Collections.synchronizedMap(
-            object : java.util.LinkedHashMap<Long, List<Pair<Double, Double>>>(64, 0.75f, true) {
+            object : java.util.LinkedHashMap<Long, List<Pair<Double, Double>>>(128, 0.75f, true) {
                 override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, List<Pair<Double, Double>>>?): Boolean {
-                    return size > 300
+                    return size > 2000
                 }
             }
         )
@@ -1934,7 +1934,7 @@ class RouteSearcher(private val db: SQLiteDatabase) {
             val cached = busSegmentCache[key]
             val segPoints = if (cached != null) {
                 cached
-            } else if (uncachedCalls < 14) {
+            } else if (uncachedCalls < 120) {
                 uncachedCalls++
                 val roadRes = runCatching {
                     roadRouter.route(p1.first, p1.second, p2.first, p2.second, TravelMode.TRANSIT)
@@ -2225,9 +2225,11 @@ class RouteSearcher(private val db: SQLiteDatabase) {
                     if (leg.isWalk || leg.path.size < 2) {
                         leg
                     } else {
-                        val isBus = leg.lineName.contains("バス") ||
-                                leg.operatorLabel.contains("バス") ||
-                                leg.trainType.contains("バス")
+                        val isBus = BusRouter.isBusTransitLeg(
+                            lineName = leg.lineName,
+                            operatorLabel = leg.operatorLabel,
+                            trainType = leg.trainType
+                        )
                         if (isBus && roadRouter != null) {
                             val newPath = interpolateBusLegPath(leg.path, roadRouter)
                             leg.copy(path = newPath)

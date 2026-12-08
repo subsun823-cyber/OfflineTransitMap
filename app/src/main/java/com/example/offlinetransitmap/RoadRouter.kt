@@ -36,7 +36,8 @@ fun travelDurationMinutes(meters: Int, mode: TravelMode): Int = when (mode) {
 
 class RoadRouter private constructor(
     private val databases: List<SQLiteDatabase>,
-    private val cacheFile: File? = null
+    private val cacheFile: File? = null,
+    private val busRouter: BusRouter? = null
 ) {
 
     companion object {
@@ -59,6 +60,7 @@ class RoadRouter private constructor(
                     android.util.Log.w(TAG, "Error closing existing RoadRouter databases", e)
                 }
                 instance = null
+                BusRouter.reload(context)
                 return open(context)
             }
         }
@@ -144,8 +146,9 @@ class RoadRouter private constructor(
                         }
                     }
 
-                    val cacheFile = File(dbDir, "road_route_cache_v11.json")
-                    val router = RoadRouter(openedDbs, cacheFile)
+                    val cacheFile = File(dbDir, "road_route_cache_v12.json")
+                    val busRouter = BusRouter.open(context)
+                    val router = RoadRouter(openedDbs, cacheFile, busRouter)
                     instance = router
                     return router
                 } catch (e: Exception) {
@@ -1015,16 +1018,26 @@ class RoadRouter private constructor(
             isRoadBased = false
         )
 
-        if (directMeters < 30 || directMeters > 80_000) {
+        if (directMeters < 20 || directMeters > 80_000) {
             return directFallback
         }
-        if (mode == TravelMode.TRANSIT && directMeters > 3000) {
+        if (mode == TravelMode.TRANSIT && directMeters > 15_000) {
             return directFallback
         }
 
         val profileTag = if (mode == TravelMode.BICYCLE) "_bp${bikeProfile.ordinal}" else ""
         val cacheKey = "${(originLat * 10000).toInt()}_${(originLon * 10000).toInt()}_${(destLat * 10000).toInt()}_${(destLon * 10000).toInt()}_${mode.ordinal}$profileTag"
         routeCache[cacheKey]?.let { return it }
+
+        // バス専用道路DB（bus_roads.db: 西東京バス完全OSM道路＋関東OSM route=bus）を最優先で使用
+        if (mode == TravelMode.TRANSIT && busRouter != null) {
+            busRouter.routeBusSegment(originLat, originLon, destLat, destLon)?.let { busRes ->
+                if (busRes.isRoadBased && busRes.path.size >= 2) {
+                    routeCache[cacheKey] = busRes
+                    return busRes
+                }
+            }
+        }
 
         return try {
             val startSnap = findNearestNode(originLat, originLon, mode)
@@ -1048,7 +1061,9 @@ class RoadRouter private constructor(
             val goalNodeId = goalSnap.first
 
             val margin = when {
-                mode == TravelMode.TRANSIT -> 0.008
+                mode == TravelMode.TRANSIT && directMeters <= 1200 -> 0.009
+                mode == TravelMode.TRANSIT && directMeters <= 5000 -> 0.015
+                mode == TravelMode.TRANSIT -> 0.022
                 directMeters <= 1200 -> 0.010
                 directMeters <= 5000 -> 0.015
                 directMeters <= 15000 -> 0.022
@@ -1091,7 +1106,7 @@ class RoadRouter private constructor(
             addNeighborhood(destLat, destLon)
 
             val gridKeys = gridKeySet.toList()
-            val maxAllowedCells = if (mode == TravelMode.TRANSIT) 30 else 1200
+            val maxAllowedCells = if (mode == TravelMode.TRANSIT) 220 else 1200
             if (gridKeys.isEmpty() || gridKeys.size > maxAllowedCells) return directFallback
 
             val nodesMap = HashMap<Long, GraphNode>(gridKeys.size * 64)
@@ -1322,7 +1337,7 @@ class RoadRouter private constructor(
             var bestDistToGoal = calcDistanceMeters(startNode.lat, startNode.lon, goalNode.lat, goalNode.lon)
 
             var searchSteps = 0
-            val maxSearchSteps = if (mode == TravelMode.TRANSIT) 4_000 else 65_000
+            val maxSearchSteps = if (mode == TravelMode.TRANSIT) 25_000 else 65_000
 
             while (pq.isNotEmpty() && searchSteps < maxSearchSteps) {
                 searchSteps++
@@ -1587,7 +1602,7 @@ class RoadRouter private constructor(
                 )
             }
 
-            if (mode == TravelMode.TRANSIT && directMeters > 100 && totalRoadDist > directMeters * 2.2) {
+            if (mode == TravelMode.TRANSIT && directMeters > 120 && totalRoadDist > directMeters * 4.2 + 250) {
                 return directFallback
             }
 

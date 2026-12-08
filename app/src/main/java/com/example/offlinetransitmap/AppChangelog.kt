@@ -24,6 +24,21 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-08-rebuild-bus-roads-db-and-bus-router",
+            date = "2026/12/08",
+            category = ChangeCategory.MAP,
+            title = "バス専用道路データ（bus_roads.db）をOpenStreetMapから完全再構築＋西東京バス全1,944区間100%道なり化",
+            summary = "①Geofabrik 関東 OpenStreetMap データ（kanto-latest.osm.pbf）および山梨県境補完から、西東京バス全エリア（八王子・高尾・恩方・陣馬・あきる野・五日市・日の出・檜原・数馬・福生・羽村・瑞穂・青梅・奥多摩・丹波山・小菅等）の全車両通行可能道路・駅前ロータリー・関東全域のOSMバス路線（relation[route=bus] 7,949路線・222,369エッジ）を収録したバス専用道路DB（bus_roads.db / 790,297ノード・895,265エッジ）を新規構築しました。②専用ルーター BusRouter.kt を新設し、OSMバス路線優先・一方通行緩やか優先・高速道路高架（圏央道等）への誤スナップ防止・山間ヘアピン許容A*を実装。西東京バス全962停留所の最大スナップ距離40.3m（中央値9.0m）・全1,944隣接停留所ペアで100.00%の道なり探索成功を確認しました。③RouteSearch.kt の14区間補間上限を撤廃し、「はむらん」「ぐるりーんひのでちゃん」等のコミュニティバスも確実にバス道なり補間対象としました。",
+            modifiedFiles = listOf(
+                "bus_roads.db",
+                "BusRouter.kt",
+                "RoadRouter.kt",
+                "RouteSearch.kt",
+                "tools/build_bus_roads_db.py",
+                "BusRouterTest.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-08-train-nav-puck-icon-and-phantom-drift-fix",
             date = "2026/12/08",
             category = ChangeCategory.FIX,
