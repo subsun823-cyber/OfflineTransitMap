@@ -24,6 +24,16 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-08-google-maps-scale-departure-sheet-ui",
+            date = "2026/12/08",
+            category = ChangeCategory.UI,
+            title = "時刻表シート・便詳細タイムラインをGoogleマップ準拠のゆったりサイズ感＆発車時刻切替タブUIへ全面刷新",
+            summary = "①便詳細ビュー（TripDetailContent / StopRow）をGoogleマップ準拠のサイズ感・デザインへ全面刷新しました。上部ヘッダーに大きめ路線記号バッジ（御殿場線CB・身延線CC・静岡各私鉄記号にも対応）＋角丸路線ピル＋21sp行先＋丸型×ボタンを配置し、同一路線・同行先の直近便をワンタップ切替できる発車時刻タブバー（22:57 | 5:43 | 6:06 ...）を新設。②停車駅タイムラインを従来の細い3dp線・詰まった行間から、太め16dpカプセル路線バー＋白ドット＋最小高さ78dpのゆったり行構成（駅名17.5sp・定刻/番線サブテキスト13.5sp・発着駅22sp時刻・バーをまたがない駅間区切り線・中央揃え事業者フッター）へ刷新しました。③発車一覧ビューの各便行も縦余白・文字サイズ・路線ピルをGoogleマップ準拠のゆとりある比率へ見直しました。",
+            modifiedFiles = listOf(
+                "DepartureSheet.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-08-gotemba-315-4car-fujisan-6car-and-private-rail-formations",
             date = "2026/12/08",
             category = ChangeCategory.UI,

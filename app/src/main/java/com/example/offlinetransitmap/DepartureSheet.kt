@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -209,7 +210,8 @@ private val StationNumberingFontFamily = FontFamily(
 
 // スクロール中の毎フレーム割り当てを防ぐ共通スタイル・シェイプ定数
 private val NoPadTextStyle = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
-private val SquareBadgeShape = RoundedCornerShape(3.5.dp)
+private val SquareBadgeShape = RoundedCornerShape(4.dp)
+private val LinePillShape = RoundedCornerShape(6.dp)
 private val FullNumberSquareShape = RoundedCornerShape(4.dp)
 private val PillShape = RoundedCornerShape(100.dp)
 private val OriginBadgeShape = RoundedCornerShape(4.dp)
@@ -304,9 +306,15 @@ private sealed interface UpcomingListRow {
 private data class StopRowUi(
     val key: String,
     val stop: TripStop,
+    val displayStationName: String,
+    val statusLine: String,
     val isBoarding: Boolean,
     val isBefore: Boolean,
     val isOriginStop: Boolean,
+    val isTerminal: Boolean,
+    val isFirstShown: Boolean,
+    val isLastShown: Boolean,
+    val hasHiddenBefore: Boolean,
     val stopNumberBadge: StopNumberBadgeData?,
     val schedText: String?,
     val dispText: String,
@@ -564,15 +572,17 @@ private fun resolveLineCodeSpec(
         ln.contains("水郡") || ln.contains("両毛") || (ln.contains("日光線") && !ln.contains("東武")) ||
         ln.contains("烏山") || ln.contains("吾妻") || ln.contains("上越線") ||
         ln.contains("信越") || ln.contains("篠ノ井") || ln.contains("大糸") ||
-        ln.contains("飯田線") || ln.contains("身延") || ln.contains("御殿場") ||
+        ln.contains("飯田線") ||
         ln.contains("伊東線") || ln.contains("小海") || ln.contains("成田線")
     if (isNonNumberedJr) {
-        val jrCentralNonNum = isJrCentralOp || ln.contains("飯田線") || ln.contains("身延") || ln.contains("御殿場")
+        val jrCentralNonNum = isJrCentralOp || ln.contains("飯田線")
         return LineCodeBadgeSpec("", isSquare = false, isJrLogo = true, isJrLine = true, isJrCentral = jrCentralNonNum)
     }
 
     // 3. JR ナンバリング路線（ただし当該駅がナンバリング対象外区間なら緑 JR マークへフォールバック）
     val jrNumberedCode: String? = when {
+        ln.contains("御殿場") -> "CB"
+        ln.contains("身延") -> "CC"
         ln.contains("山手") -> "JY"
         ln.contains("中央・総武") || ln.contains("中央総武") || ln.contains("総武緩行") || ln.contains("中央緩行") -> "JB"
         ln.contains("中央線") || ln.contains("中央本線") || ln.contains("中央快速") || ln.contains("青梅") || ln.contains("五日市") -> "JC"
@@ -594,8 +604,8 @@ private fun resolveLineCodeSpec(
         else -> null
     }
     if (jrNumberedCode != null) {
-        val isCentralCode = jrNumberedCode == "CA" || isJrCentralOp
-        if (stationName.isNotBlank()) {
+        val isCentralCode = jrNumberedCode == "CA" || jrNumberedCode == "CB" || jrNumberedCode == "CC" || isJrCentralOp
+        if (stationName.isNotBlank() && jrNumberedCode != "CB" && jrNumberedCode != "CC") {
             val digits = resolveStationNumberDigits(jrNumberedCode, stationName, fallbackNum = 0)
             if (digits.isBlank()) {
                 return LineCodeBadgeSpec("", isSquare = false, isJrLogo = true, isJrLine = true, isJrCentral = isCentralCode)
@@ -671,6 +681,15 @@ private fun resolveLineCodeSpec(
         ln.contains("ゆりかもめ") -> LineCodeBadgeSpec("U", isSquare = false)
         ln.contains("多摩") && ln.contains("モノレール") -> LineCodeBadgeSpec("TT", isSquare = false)
         ln.contains("東京モノレール") -> LineCodeBadgeSpec("MO", isSquare = false)
+        // 静岡・伊豆・富士急・箱根 私鉄路線記号
+        ln.contains("伊豆急") || op.contains("伊豆急") -> LineCodeBadgeSpec("IZ", isSquare = false)
+        ln.contains("駿豆") -> LineCodeBadgeSpec("IS", isSquare = true)
+        ln.contains("大雄山") -> LineCodeBadgeSpec("ID", isSquare = true)
+        ln.contains("静岡清水") || ln.contains("静岡鉄道") || op.contains("静岡鉄道") -> LineCodeBadgeSpec("S", isSquare = false)
+        ln.contains("岳南") || op.contains("岳南") -> LineCodeBadgeSpec("GD", isSquare = true)
+        ln.contains("遠州鉄道") || op.contains("遠州鉄道") -> LineCodeBadgeSpec("ET", isSquare = true)
+        ln.contains("富士急") || op.contains("富士急") -> LineCodeBadgeSpec("FJ", isSquare = true)
+        ln.contains("箱根登山") || op.contains("小田急箱根") || op.contains("箱根登山") -> LineCodeBadgeSpec("OH", isSquare = false)
         else -> null
     }
 }
@@ -690,13 +709,15 @@ private fun defaultPrefixColor(prefix: String, fallback: Color): Color = when (p
     "KS" -> Color(0xFF005AAA)
     "SO" -> Color(0xFF004E9A)
     "CA" -> Color(0xFFF5761A)
+    "CB" -> Color(0xFF3E7B3A)
+    "CC" -> Color(0xFF7E22CE)
     else -> fallback
 }
 
 private fun isSquarePrefix(prefix: String): Boolean = prefix in setOf(
-    "JY", "JB", "JC", "JK", "JA", "JS", "JT", "JU", "JO", "JE", "JL", "JJ", "JM", "JN", "JH", "JI", "CA",
+    "JY", "JB", "JC", "JK", "JA", "JS", "JT", "JU", "JO", "JE", "JL", "JJ", "JM", "JN", "JH", "JI", "CA", "CB", "CC",
     "TY", "MG", "DT", "OM", "IK", "TM", "SG", "KD", "SH",
-    "TJ", "TS", "TI", "TN", "TD", "TX"
+    "TJ", "TS", "TI", "TN", "TD", "TX", "IS", "ID", "GD", "ET", "FJ"
 )
 
 /**
@@ -939,23 +960,27 @@ private fun LineSymbolBadgeResolved(
     spec: LineCodeBadgeSpec?,
     lineColor: Color,
     isBus: Boolean,
+    badgeSize: Dp = 23.dp,
     modifier: Modifier = Modifier
 ) {
     if (spec?.isJrLogo == true) {
+        val w = badgeSize
+        val h = badgeSize * 0.62f
         if (spec.isJrCentral) {
-            JrCentralLogoMark(modifier = modifier)
+            JrCentralLogoMark(modifier = modifier, width = w, height = h)
         } else {
-            JrEastLogoMark(modifier = modifier)
+            JrEastLogoMark(modifier = modifier, width = w, height = h)
         }
         return
     }
     val shape = if (spec?.isSquare == true) SquareBadgeShape else CircleShape
+    val scale = (badgeSize.value / 21f).coerceIn(0.95f, 1.45f)
     Box(
         modifier = modifier
-            .size(21.dp)
+            .size(badgeSize)
             .clip(shape)
             .background(Color.White)
-            .border(width = if (spec?.isSquare == true) 2.0.dp else 1.8.dp, color = lineColor, shape = shape),
+            .border(width = if (spec?.isSquare == true) (2.1f * scale).dp else (1.9f * scale).dp, color = lineColor, shape = shape),
         contentAlignment = Alignment.Center
     ) {
         if (spec != null && spec.code.isNotBlank()) {
@@ -966,8 +991,8 @@ private fun LineSymbolBadgeResolved(
                 text = spec.code,
                 fontFamily = StationNumberingFontFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = if (spec.code.length >= 2) 9.5.sp else 11.5.sp,
-                lineHeight = 11.sp,
+                fontSize = ((if (spec.code.length >= 2) 9.8f else 11.8f) * scale).sp,
+                lineHeight = (11.5f * scale).sp,
                 letterSpacing = (-0.4).sp,
                 color = codeColor,
                 maxLines = 1,
@@ -978,7 +1003,7 @@ private fun LineSymbolBadgeResolved(
                 imageVector = if (isBus) AppIcons.Bus else AppIcons.Train,
                 contentDescription = null,
                 tint = lineColor,
-                modifier = Modifier.size(12.dp)
+                modifier = Modifier.size((13f * scale).dp)
             )
         }
     }
@@ -1488,13 +1513,13 @@ fun DepartureSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 20.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
+                                    .padding(start = 20.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = displayStationTitle,
-                                    fontSize = 23.sp,
-                                    lineHeight = 29.sp,
+                                    fontSize = 25.sp,
+                                    lineHeight = 31.sp,
                                     fontWeight = FontWeight.Normal,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
@@ -1505,14 +1530,14 @@ fun DepartureSheet(
                                     onClick = animateDismiss,
                                     shape = CircleShape,
                                     color = closeBtnBg,
-                                    modifier = Modifier.size(38.dp)
+                                    modifier = Modifier.size(40.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Default.Close,
                                             contentDescription = "閉じる",
                                             tint = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.size(20.dp)
+                                            modifier = Modifier.size(21.dp)
                                         )
                                     }
                                 }
@@ -1842,12 +1867,34 @@ fun DepartureSheet(
                                     )
                                 }
                             } else {
+                                val siblingDepartures = remember(departures, detail) {
+                                    val sameDir = departures
+                                        .filter {
+                                            it.tripNo != 0L &&
+                                                it.lineName == detail.lineName &&
+                                                it.headsign == detail.headsign
+                                        }
+                                        .distinctBy { "${it.time}|${it.tripNo}" }
+                                        .sortedBy { it.time }
+                                    val idx = sameDir.indexOfFirst { it.tripNo == detail.tripNo && it.time == detail.time }
+                                    if (idx >= 0) {
+                                        val startIdx = (idx - 1).coerceAtLeast(0)
+                                        sameDir.subList(startIdx, (startIdx + 10).coerceAtMost(sameDir.size))
+                                    } else {
+                                        (listOf(detail) + sameDir.filter { !it.time.isBefore(detail.time) })
+                                            .distinctBy { "${it.time}|${it.tripNo}" }
+                                            .take(10)
+                                    }
+                                }
                                 TripDetailContent(
                                     departure = detail,
                                     stationName = stationName,
                                     stops = tripStops ?: emptyList(),
+                                    siblingDepartures = siblingDepartures,
+                                    closeBtnBg = closeBtnBg,
                                     isDark = isDark,
                                     stopsListState = stopsListState,
+                                    onSelectSibling = { dep -> selected = dep },
                                     onBack = { selected = null }
                                 )
                             }
@@ -1865,13 +1912,13 @@ private fun DateHeader(label: String, isDark: Boolean = MaterialTheme.colorSchem
         modifier = Modifier
             .fillMaxWidth()
             .background(
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.40f else 0.55f)
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.42f else 0.55f)
             )
-            .padding(horizontal = 20.dp, vertical = 7.dp)
+            .padding(horizontal = 20.dp, vertical = 10.dp)
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
+            fontSize = 13.5.sp,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1961,27 +2008,28 @@ private fun LineTitleResolved(
         LineSymbolBadgeResolved(
             spec = lineCodeSpec,
             lineColor = lineColor,
-            isBus = isBus
+            isBus = isBus,
+            badgeSize = 23.dp
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(7.dp))
         Text(
             text = lineName,
             color = badgeTextColor,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 12.sp,
-            lineHeight = 14.sp,
+            fontSize = 13.sp,
+            lineHeight = 16.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
-                .widthIn(max = 132.dp)
-                .background(lineColor, PillShape)
-                .padding(horizontal = 8.dp, vertical = 1.5.dp)
+                .widthIn(max = 148.dp)
+                .background(lineColor, LinePillShape)
+                .padding(horizontal = 8.dp, vertical = 2.5.dp)
         )
-        Spacer(Modifier.width(7.dp))
+        Spacer(Modifier.width(8.dp))
         Text(
             text = displayHeadsign,
-            fontSize = 14.5.sp,
-            lineHeight = 19.sp,
+            fontSize = 16.5.sp,
+            lineHeight = 22.sp,
             fontWeight = FontWeight.Normal,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
@@ -1989,7 +2037,7 @@ private fun LineTitleResolved(
             modifier = Modifier.weight(1f, fill = false)
         )
         if (isOrigin) {
-            Spacer(Modifier.width(5.dp))
+            Spacer(Modifier.width(6.dp))
             OriginStationBadge(isDark = isDark)
         }
     }
@@ -2040,16 +2088,16 @@ private fun PastDeparturesToggleRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 9.dp),
+            .padding(horizontal = 20.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(21.dp)
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(8.dp))
         Text(
             text = if (isExpanded) {
                 "前に出発した便を非表示"
@@ -2058,7 +2106,7 @@ private fun PastDeparturesToggleRow(
             } else {
                 "前に出発した便"
             },
-            fontSize = 13.sp,
+            fontSize = 14.5.sp,
             fontWeight = FontWeight.Normal,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -2084,7 +2132,7 @@ private fun PastDepartureRowContent(
                     Modifier
                 }
             )
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -2098,11 +2146,11 @@ private fun PastDepartureRowContent(
                 isOrigin = d.isOrigin,
                 isDark = isDark
             )
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(5.dp))
             Text(
                 text = ui.subInfoText,
-                fontSize = 12.5.sp,
-                lineHeight = 16.sp,
+                fontSize = 13.5.sp,
+                lineHeight = 18.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -2195,7 +2243,7 @@ private fun DepartureRowContent(
                     Modifier
                 }
             )
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -2209,11 +2257,11 @@ private fun DepartureRowContent(
                 isOrigin = d.isOrigin,
                 isDark = isDark
             )
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(5.dp))
             Text(
                 text = ui.subInfoText,
-                fontSize = 12.5.sp,
-                lineHeight = 16.sp,
+                fontSize = 13.5.sp,
+                lineHeight = 18.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -2351,14 +2399,17 @@ fun DepartureRow(d: Departure, minutes: Long, stationName: String = "", onClick:
     )
 }
 
-// 便の詳細(経由地と時刻の一覧)
+// Google Maps 準拠の便詳細ビュー（路線記号・行先ヘッダー・発車時刻切替タブ・太めカプセル縦線タイムライン・事業者フッター）
 @Composable
 private fun ColumnScope.TripDetailContent(
     departure: Departure,
     stationName: String,
     stops: List<TripStop>,
+    siblingDepartures: List<Departure>,
+    closeBtnBg: Color,
     isDark: Boolean,
     stopsListState: LazyListState,
+    onSelectSibling: (Departure) -> Unit,
     onBack: () -> Unit
 ) {
     var showPrevious by remember(departure.tripNo, departure.time) { mutableStateOf(false) }
@@ -2368,15 +2419,52 @@ private fun ColumnScope.TripDetailContent(
     val stopRowUis = remember(stops, showPrevious, boardIndex, departure) {
         val shown = if (showPrevious) stops else stops.drop(boardIndex)
         val firstStop = stops.firstOrNull()
+        val lastStop = stops.lastOrNull()
         shown.mapIndexed { idx, stop ->
             val schedText = stop.scheduledTime?.let { formatTime(it) }
             val dispText = formatTime(stop.time)
+            val isTerminal = stop == lastStop && stops.size >= 2
+            val isBefore = stop.seq < departure.seq
+            val displayStName = if (!departure.isBus && !stop.name.endsWith("駅")) "${stop.name}駅" else stop.name
+            val resolvedPlatform = stop.platform.ifBlank {
+                if (departure.isBus) "" else PlatformAndCarResolver.resolvePlatform(
+                    stationName = stop.name,
+                    lineName = departure.lineName,
+                    headsign = departure.headsign,
+                    rawPlatform = null,
+                    isBus = false,
+                    seq = stop.seq,
+                    tripNo = departure.tripNo,
+                    time = stop.time,
+                    trainType = departure.trainType,
+                    fromName = firstStop?.name.orEmpty(),
+                    toName = lastStop?.name.orEmpty()
+                )
+            }
+            val baseStatus = when {
+                stop.isRealtime && stop.delayMinutes >= 1 -> "約${stop.delayMinutes}分遅れ"
+                stop.isRealtime && stop.delayMinutes <= -1 -> "約${kotlin.math.abs(stop.delayMinutes)}分早発"
+                isBefore -> "定刻に出発済み"
+                isTerminal -> "定刻到着予定"
+                else -> "定刻出発予定"
+            }
+            val statusLine = if (resolvedPlatform.isNotBlank()) {
+                "$baseStatus · $resolvedPlatform"
+            } else {
+                baseStatus
+            }
             StopRowUi(
                 key = "stop_${stop.seq}_${idx}_${stop.name}",
                 stop = stop,
+                displayStationName = displayStName,
+                statusLine = statusLine,
                 isBoarding = stop.seq == departure.seq,
-                isBefore = stop.seq < departure.seq,
+                isBefore = isBefore,
                 isOriginStop = stop == firstStop && (stop.seq != departure.seq || departure.isOrigin),
+                isTerminal = isTerminal,
+                isFirstShown = idx == 0,
+                isLastShown = idx == shown.lastIndex,
+                hasHiddenBefore = !showPrevious && boardIndex > 0,
                 stopNumberBadge = resolveStopNumberBadge(departure, stop.name),
                 schedText = schedText,
                 dispText = dispText,
@@ -2385,36 +2473,89 @@ private fun ColumnScope.TripDetailContent(
             )
         }
     }
+
     val lineColor = remember(departure.lineColor) { Color(departure.lineColor) }
+    val badgeTextColor = remember(lineColor) {
+        if (lineColor.luminance() > 0.55f) Color(0xFF1F1F1F) else Color.White
+    }
+    val lineCodeSpec = remember(departure.lineName, departure.operatorLabel, departure.isBus, stationName) {
+        if (departure.isBus) null else resolveLineCodeSpec(departure.lineName, departure.operatorLabel, stationName)
+    }
+    val displayHeadsign = remember(departure.headsign, departure.isBus, departure.tripNo) {
+        YamanoteHeadsignResolver.formatHeadsignForDisplay(
+            headsign = departure.headsign,
+            isBus = departure.isBus,
+            hasTrip = departure.tripNo != 0L
+        )
+    }
     val gmTeal = if (isDark) Color(0xFF4DD0E1) else Color(0xFF006B77)
     val gmGreen = if (isDark) Color(0xFF81C995) else Color(0xFF188038)
     val gmRed = if (isDark) Color(0xFFF28B82) else Color(0xFFD93025)
-    val hairlineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.36f else 0.55f)
+    val hairlineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.42f else 0.55f)
 
-    // Google Maps 風の戻るヘッダー
+    // 1. Google Maps 風 ゆったりヘッダー（左：[CB][御殿場線] 国府津行 / 右：丸型 × ボタンで一覧へ戻る）
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onBack)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(start = 20.dp, end = 16.dp, top = 4.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-            contentDescription = "一覧に戻る",
-            tint = gmTeal,
-            modifier = Modifier.size(18.dp)
-        )
-        Text(
-            text = "発車一覧に戻る",
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Medium,
-            color = gmTeal
-        )
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            LineSymbolBadgeResolved(
+                spec = lineCodeSpec,
+                lineColor = lineColor,
+                isBus = departure.isBus,
+                badgeSize = 28.dp
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = departure.lineName,
+                color = badgeTextColor,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                lineHeight = 18.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .widthIn(max = 156.dp)
+                    .background(lineColor, LinePillShape)
+                    .padding(horizontal = 10.dp, vertical = 3.5.dp)
+            )
+            Spacer(Modifier.width(9.dp))
+            Text(
+                text = displayHeadsign,
+                fontSize = 21.sp,
+                lineHeight = 26.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Surface(
+            onClick = onBack,
+            shape = CircleShape,
+            color = closeBtnBg,
+            modifier = Modifier.size(40.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "発車一覧に戻る",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+        }
     }
 
-    LineTitle(departure, stationName = stationName, isDark = isDark, modifier = Modifier.padding(horizontal = 20.dp))
+    // 2. 「松田駅 発 · 4両編成 · 普通」サブタイトル行
+    val displayBoardStation = if (!departure.isBus && !stationName.endsWith("駅")) "${stationName}駅" else stationName
     val trainMeta = remember(departure, stationName) {
         buildList {
             if (departure.platform.isNotBlank()) add(departure.platform)
@@ -2423,33 +2564,75 @@ private fun ColumnScope.TripDetailContent(
             if (departure.vehicleLabel.isNotBlank()) {
                 add(if (departure.isBus) "${departure.vehicleLabel}号車" else "列車 ${departure.vehicleLabel}")
             }
-            if (departure.operatorLabel.isNotBlank()) add(departure.operatorLabel)
         }.joinToString(" · ")
     }
-    val subText = if (trainMeta.isNotBlank()) "$stationName 発 · $trainMeta" else "$stationName 発"
+    val subText = if (trainMeta.isNotBlank()) "$displayBoardStation 発 · $trainMeta" else "$displayBoardStation 発"
     val cleanType = remember(departure.trainType) { cleanTrainType(departure.trainType) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 5.dp, bottom = 8.dp)
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 12.dp)
     ) {
         Text(
             text = subText,
-            fontSize = 13.sp,
+            fontSize = 14.sp,
+            lineHeight = 19.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (cleanType.isNotBlank() && !departure.isBus) {
             Text(
                 text = " · ",
-                fontSize = 13.sp,
+                fontSize = 14.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             TrainTypeText(trainType = cleanType, isDark = isDark)
         }
     }
 
+    // 3. Google Maps 風 発車時刻切替タブバー（同一路線・同一行先の直近便を横並びタブでワンタップ切替）
+    if (siblingDepartures.size >= 2) {
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 4.dp)
+        ) {
+            items(
+                items = siblingDepartures,
+                key = { "tab_${it.tripNo}_${it.time}" }
+            ) { sib ->
+                val isSelectedTab = sib.tripNo == departure.tripNo && sib.time == departure.time
+                val tabTime = remember(sib.time) { formatTime(sib.time) }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .widthIn(min = 96.dp)
+                        .clickable { if (!isSelectedTab) onSelectSibling(sib) }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .height(44.dp)
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = tabTime,
+                            fontSize = 15.5.sp,
+                            fontWeight = if (isSelectedTab) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelectedTab) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(88.dp)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                            .background(if (isSelectedTab) gmTeal else Color.Transparent)
+                    )
+                }
+            }
+        }
+    }
+
     // リアルタイム運行状況バナー（Google Maps スタイル）
     if (departure.isRealtime) {
-        // バナーの遅延表示と下の停車駅時刻リストが必ず一致するよう同期
         val effectiveDelayMin = stops.firstOrNull { it.seq == departure.seq }?.delayMinutes ?: departure.delayMinutes
         val isDelayed = effectiveDelayMin >= 1
         val hasAlert = !departure.realtimeAlertText.isNullOrBlank()
@@ -2472,15 +2655,15 @@ private fun ColumnScope.TripDetailContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 4.dp)
+                .padding(horizontal = 20.dp, vertical = 6.dp)
                 .background(badgeBg, RoundedCornerShape(10.dp))
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                RealtimeSignalGlyph(color = badgeFg, size = 12.dp)
+                RealtimeSignalGlyph(color = badgeFg, size = 13.dp)
                 Text(
                     text = statusHeadline,
                     style = MaterialTheme.typography.labelLarge,
@@ -2489,7 +2672,7 @@ private fun ColumnScope.TripDetailContent(
                 )
             }
             if (cleanStatus.isNotBlank()) {
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(3.dp))
                 Text(
                     text = cleanStatus,
                     style = MaterialTheme.typography.bodySmall,
@@ -2497,7 +2680,7 @@ private fun ColumnScope.TripDetailContent(
                 )
             }
             if (!departure.realtimeAlertText.isNullOrBlank()) {
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(3.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -2519,35 +2702,56 @@ private fun ColumnScope.TripDetailContent(
         }
     }
 
-    HorizontalDivider(color = hairlineColor, modifier = Modifier.padding(top = 4.dp))
+    HorizontalDivider(color = hairlineColor)
 
     if (stops.isEmpty()) {
         Text(
             text = "この便の詳細情報がありません",
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp)
         )
     } else {
-        if (boardIndex > 0) {
-            TextButton(
-                onClick = { showPrevious = !showPrevious },
-                modifier = Modifier.padding(horizontal = 12.dp)
-            ) {
-                Text(
-                    text = if (showPrevious) "前の停車駅を非表示" else "前の停車駅を表示（${boardIndex}か所）",
-                    color = gmTeal
-                )
-            }
-        }
         LazyColumn(
             state = stopsListState,
-            contentPadding = PaddingValues(bottom = 28.dp),
+            contentPadding = PaddingValues(bottom = 32.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
                 .navigationBarsPadding()
         ) {
+            // Google Maps 風「∨ 前の経由地を表示」行（リスト先頭に自然な余白で配置）
+            if (boardIndex > 0) {
+                item(key = "prev_stops_toggle", contentType = "prev_toggle") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showPrevious = !showPrevious }
+                            .padding(horizontal = 20.dp, vertical = 15.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier.width(20.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (showPrevious) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(18.dp))
+                        Text(
+                            text = if (showPrevious) "前の経由地を非表示" else "前の経由地を表示（${boardIndex}か所）",
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
             items(
                 items = stopRowUis,
                 key = { it.key },
@@ -2557,164 +2761,247 @@ private fun ColumnScope.TripDetailContent(
                     ui = ui,
                     isBus = departure.isBus,
                     isDark = isDark,
-                    color = lineColor
+                    color = lineColor,
+                    hairlineColor = hairlineColor
                 )
+            }
+
+            // Google Maps 風の事業者フッター（下線＋中央揃え事業者名）
+            if (departure.operatorLabel.isNotBlank()) {
+                item(key = "operator_footer", contentType = "operator_footer") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        HorizontalDivider(
+                            color = hairlineColor,
+                            modifier = Modifier.padding(horizontal = 20.dp)
+                        )
+                        Text(
+                            text = departure.operatorLabel,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = gmTeal,
+                            modifier = Modifier.padding(vertical = 20.dp)
+                        )
+                    }
+                }
             }
         }
     }
 }
 
-// 経由地1つ分: IntrinsicSize.Min の二重計測を排除し drawBehind で縦線＆駅ドットを1パス描画
+// Google Maps 準拠の経由地1行：太め16dpカプセル縦路線バー＋白ドット＋ゆとりある駅名・定刻/番線サブテキスト・大きめ時刻＋右寄せ区切り線
 @Composable
 private fun StopRow(
     ui: StopRowUi,
     isBus: Boolean,
     isDark: Boolean,
-    color: Color
+    color: Color,
+    hairlineColor: Color
 ) {
     val stop = ui.stop
-    val lineColor = if (ui.isBefore) color.copy(alpha = 0.35f) else color
+    val barColor = if (ui.isBefore) color.copy(alpha = 0.42f) else color
+    val fadedTopColor = color.copy(alpha = 0.42f)
     val gmTeal = if (isDark) Color(0xFF4DD0E1) else Color(0xFF006B77)
     val gmGreen = if (isDark) Color(0xFF81C995) else Color(0xFF188038)
     val gmRed = if (isDark) Color(0xFFF28B82) else Color(0xFFD93025)
+    val isProminentStop = ui.isBoarding || ui.isTerminal
 
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .then(
                 if (stop.isVehicleHere) {
-                    Modifier.background(color.copy(alpha = 0.10f))
+                    Modifier.background(color.copy(alpha = 0.12f))
                 } else {
                     Modifier
                 }
             )
             .drawBehind {
-                // 左端 20.dp + 24.dp/2 = 32.dp に縦路線ラインと駅ドットを1パス描画（IntrinsicSize不要）
-                val cx = 32.dp.toPx()
+                // Google Maps 準拠の太め 16dp 路線バーを cx = 28.dp に1パス描画
+                val cx = 28.dp.toPx()
                 val cy = size.height / 2f
-                val lineHalfW = 2.dp.toPx()
-                drawRect(
-                    color = lineColor,
-                    topLeft = Offset(cx - lineHalfW, 0f),
-                    size = Size(lineHalfW * 2f, size.height)
-                )
-                if (!stop.isVehicleHere) {
-                    val radius = (if (ui.isBoarding) 7.dp else 4.5.dp).toPx()
-                    val strokeW = 2.dp.toPx()
-                    drawCircle(color = Color.White, radius = radius, center = Offset(cx, cy))
-                    drawCircle(
-                        color = lineColor,
-                        radius = radius - strokeW / 2f,
-                        center = Offset(cx, cy),
-                        style = Stroke(width = strokeW)
+                val halfW = 8.dp.toPx()
+                val barW = halfW * 2f
+
+                // 上半分の路線バー
+                if (ui.isFirstShown) {
+                    if (ui.hasHiddenBefore) {
+                        // 前の経由地が折りたたまれて存在する場合は半透明の接続バーを上から伸ばす（Google Maps再現）
+                        drawRect(
+                            color = fadedTopColor,
+                            topLeft = Offset(cx - halfW, 0f),
+                            size = Size(barW, cy)
+                        )
+                    } else {
+                        // 始発駅の場合は上端を丸カプセルに
+                        drawCircle(color = barColor, radius = halfW, center = Offset(cx, cy))
+                    }
+                } else {
+                    drawRect(
+                        color = barColor,
+                        topLeft = Offset(cx - halfW, 0f),
+                        size = Size(barW, cy)
                     )
                 }
+
+                // 下半分の路線バー
+                if (ui.isLastShown) {
+                    // 終着駅は下端を丸カプセルで綺麗に止める
+                    drawCircle(color = barColor, radius = halfW, center = Offset(cx, cy))
+                } else {
+                    drawRect(
+                        color = barColor,
+                        topLeft = Offset(cx - halfW, cy),
+                        size = Size(barW, size.height - cy)
+                    )
+                }
+
+                // 路線バー中央の白ドット（乗車駅・終着駅は大ドット、途中駅は小ドット）
+                if (!stop.isVehicleHere) {
+                    val dotRadius = (if (isProminentStop) 5.5.dp else 3.5.dp).toPx()
+                    val dotColor = if (isProminentStop) Color.White else Color.White.copy(alpha = 0.82f)
+                    drawCircle(color = dotColor, radius = dotRadius, center = Offset(cx, cy))
+                }
             }
-            .padding(horizontal = 20.dp),
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        if (stop.isVehicleHere) {
-            Box(
-                modifier = Modifier.width(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 78.dp)
+                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (stop.isVehicleHere) {
                 Box(
-                    modifier = Modifier
-                        .size(20.dp)
-                        .background(gmTeal, CircleShape)
-                        .border(2.dp, Color.White, CircleShape),
+                    modifier = Modifier.width(16.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = if (isBus) AppIcons.Bus else AppIcons.Train,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(12.dp)
-                    )
-                }
-            }
-        } else {
-            Spacer(Modifier.width(24.dp))
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 10.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val badge = ui.stopNumberBadge
-                if (badge != null) {
-                    StationNumberFullBadge(
-                        prefix = badge.prefix,
-                        digits = badge.digits,
-                        lineColor = if (ui.isBefore) badge.color.copy(alpha = 0.50f) else badge.color,
-                        isSquare = badge.isSquare,
-                        size = 26.dp,
-                        modifier = Modifier.alpha(if (ui.isBefore) 0.65f else 1f)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                }
-                Text(
-                    text = stop.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (ui.isBoarding || stop.isVehicleHere) FontWeight.Medium else FontWeight.Normal,
-                    color = if (ui.isBefore) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
-                )
-                if (ui.isOriginStop) {
-                    Spacer(Modifier.width(6.dp))
-                    OriginStationBadge(isDark = isDark)
-                }
-                if (stop.isVehicleHere) {
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "現在位置",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White,
+                    Box(
                         modifier = Modifier
-                            .background(gmTeal, OriginBadgeShape)
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                            .size(22.dp)
+                            .background(gmTeal, CircleShape)
+                            .border(2.dp, Color.White, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isBus) AppIcons.Bus else AppIcons.Train,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+            } else {
+                Spacer(Modifier.width(16.dp))
+            }
+            Spacer(Modifier.width(20.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = ui.displayStationName,
+                        fontSize = 17.5.sp,
+                        lineHeight = 23.sp,
+                        fontWeight = if (isProminentStop || stop.isVehicleHere) FontWeight.Medium else FontWeight.Normal,
+                        color = if (ui.isBefore) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    val badge = ui.stopNumberBadge
+                    if (badge != null) {
+                        Spacer(Modifier.width(8.dp))
+                        StationNumberFullBadge(
+                            prefix = badge.prefix,
+                            digits = badge.digits,
+                            lineColor = if (ui.isBefore) badge.color.copy(alpha = 0.50f) else badge.color,
+                            isSquare = badge.isSquare,
+                            size = 24.dp,
+                            modifier = Modifier.alpha(if (ui.isBefore) 0.65f else 1f)
+                        )
+                    }
+                    if (ui.isOriginStop) {
+                        Spacer(Modifier.width(6.dp))
+                        OriginStationBadge(isDark = isDark)
+                    }
+                    if (stop.isVehicleHere) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "現在位置",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                            modifier = Modifier
+                                .background(gmTeal, OriginBadgeShape)
+                                .padding(horizontal = 6.dp, vertical = 1.5.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = ui.statusLine,
+                    fontSize = 13.5.sp,
+                    lineHeight = 18.sp,
+                    color = when {
+                        stop.isRealtime && stop.delayMinutes >= 1 -> gmRed
+                        stop.isRealtime -> gmGreen
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (ui.cleanVehicleStatus.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = ui.cleanVehicleStatus,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = gmTeal,
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
-            if (stop.platform.isNotBlank()) {
-                Text(
-                    text = stop.platform,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            if (ui.cleanVehicleStatus.isNotBlank()) {
-                Text(
-                    text = ui.cleanVehicleStatus,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = gmTeal,
-                    fontWeight = FontWeight.Medium
-                )
+            Spacer(Modifier.width(12.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                if (ui.showChangedTime && ui.schedText != null) {
+                    Text(
+                        text = ui.schedText,
+                        fontSize = 12.sp,
+                        style = MaterialTheme.typography.labelSmall.copy(textDecoration = TextDecoration.LineThrough),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = ui.dispText,
+                        fontSize = if (isProminentStop) 22.sp else 15.5.sp,
+                        lineHeight = if (isProminentStop) 26.sp else 20.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (stop.delayMinutes >= 1) gmRed else gmGreen
+                    )
+                } else {
+                    Text(
+                        text = ui.dispText,
+                        fontSize = if (isProminentStop) 22.sp else 15.5.sp,
+                        lineHeight = if (isProminentStop) 26.sp else 20.sp,
+                        fontWeight = if (isProminentStop) FontWeight.Normal else FontWeight.Normal,
+                        color = when {
+                            stop.isRealtime -> gmGreen
+                            ui.isBefore -> MaterialTheme.colorScheme.onSurfaceVariant
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                }
             }
         }
-        Column(horizontalAlignment = Alignment.End) {
-            if (ui.showChangedTime && ui.schedText != null) {
-                Text(
-                    text = ui.schedText,
-                    style = MaterialTheme.typography.labelSmall.copy(textDecoration = TextDecoration.LineThrough),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = ui.dispText,
-                    fontSize = if (ui.isBoarding) 18.sp else 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (stop.delayMinutes >= 1) gmRed else gmGreen
-                )
-            } else {
-                Text(
-                    text = ui.dispText,
-                    fontSize = if (ui.isBoarding) 18.sp else 14.sp,
-                    fontWeight = FontWeight.Normal,
-                    color = if (stop.isRealtime) gmGreen else MaterialTheme.colorScheme.onSurface
-                )
-            }
+        // 駅間の区切り線（太め縦路線バーをまたがないよう左56dpから描画：Google Maps再現）
+        if (!ui.isLastShown) {
+            HorizontalDivider(
+                color = hairlineColor,
+                thickness = 0.7.dp,
+                modifier = Modifier.padding(start = 56.dp, end = 20.dp)
+            )
         }
     }
 }
