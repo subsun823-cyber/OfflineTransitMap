@@ -572,7 +572,9 @@ fun MapScreen(
                                     JrEastRealtimeManager.fetchLiveOdptFeeds(
                                         context = context,
                                         apiKey = preferences.odptChallengeApiKey.ifBlank { null },
-                                        standardApiKey = preferences.odptApiKey.ifBlank { null }
+                                        standardApiKey = preferences.odptApiKey.ifBlank { null },
+                                        centerLat = refLatLon?.first,
+                                        centerLon = refLatLon?.second
                                     )
                                 }
                             }

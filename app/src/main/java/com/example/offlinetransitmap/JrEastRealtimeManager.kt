@@ -205,25 +205,8 @@ object JrEastRealtimeManager {
     private const val FILE_PUBLIC_INFO_SHINETSU = "jreast_traininfo_shinetsu.html"
     private const val FILE_DOKOTRAIN_INFO = "jreast_dokotrain_info.json"
 
-    private val DOKOTRAIN_LINE_ID_TO_JA = mapOf(
-        "142" to "中央本線",
-        "1421" to "中央本線",
-        "1422" to "中央本線",
-        "145" to "青梅線",
-        "129" to "八高線",
-        "130" to "両毛線",
-        "131" to "高崎線",
-        "1351" to "上越線",
-        "141" to "日光線",
-        "149" to "総武本線",
-        "150" to "外房線",
-        "151" to "内房線",
-        "153" to "成田線",
-        "202" to "水戸線",
-        "904" to "常磐線",
-        "9041" to "常磐線",
-        "9042" to "常磐線"
-    )
+    private val DOKOTRAIN_LINE_ID_TO_JA: Map<String, String>
+        get() = DokoTrainRealtimeManager.LINE_ID_TO_JA
 
     @Volatile
     private var tripMetaCache: Map<Long, TripDbMeta>? = null
@@ -809,6 +792,21 @@ object JrEastRealtimeManager {
                 }
             }
         }
+        // どこトレ線区サマリー（lines_status.json：八高線・相模線・鶴見線・伊東線・房総・北関東など全30線区）
+        for (ov in DokoTrainRealtimeManager.getFreshLineOverviews(now)) {
+            if (ov.maxDelayMinutes < 2) continue
+            val lineKey = canonicalJrLineKey(ov.lineNameJa).ifEmpty { ov.lineNameJa }
+            val existing = merged[lineKey]
+            if (existing == null || existing.statusKind == "normal") {
+                merged[lineKey] = PublicLineStatus(
+                    lineNameJa = ov.lineNameJa,
+                    statusKind = "delay",
+                    statusLabel = "遅延",
+                    noteText = "一部列車に最大約${ov.maxDelayMinutes}分の遅れ（どこトレ）",
+                    fetchedEpochSec = ov.updatedEpochSec.takeIf { it > 0L } ?: nowEpoch
+                )
+            }
+        }
         return merged.values.toList()
     }
 
@@ -863,6 +861,7 @@ object JrEastRealtimeManager {
     }
 
     fun ensureInitialized(context: Context) {
+        DokoTrainRealtimeManager.ensureInitialized(context)
         if (initialized) return
         synchronized(lock) {
             if (initialized) return
@@ -1115,7 +1114,9 @@ object JrEastRealtimeManager {
         context: Context,
         apiKey: String? = null,
         standardApiKey: String? = null,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        centerLat: Double? = null,
+        centerLon: Double? = null
     ): Boolean {
         ensureInitialized(context)
         val challengeKey = apiKey?.trim().orEmpty()
@@ -1199,7 +1200,16 @@ object JrEastRealtimeManager {
         } else {
             false
         }
-        val anySuccess = anyOdptSuccess || publicSuccess || dokoSuccess
+        // どこトレ列車位置・線区遅延（八高線・相模線・青梅線・伊東線・中央本線・鶴見線・房総・北関東30線区／APIキー不要）
+        val dokoPosSuccess = runCatching {
+            DokoTrainRealtimeManager.fetchLiveFeeds(
+                context = context,
+                centerLat = centerLat,
+                centerLon = centerLon,
+                forceRefresh = forceRefresh
+            )
+        }.getOrDefault(false)
+        val anySuccess = anyOdptSuccess || publicSuccess || dokoSuccess || dokoPosSuccess
 
         // 実ファイルが更新された場合のみディスクから再パース（304未更新時の無駄なCPU消費を回避）
         if (anyDiskFileUpdated || forceRefresh) {
@@ -1209,20 +1219,22 @@ object JrEastRealtimeManager {
         }
         val nowLocal = LocalDateTime.now()
         val timeStampLabel = String.format("%02d:%02d", nowLocal.hour, nowLocal.minute)
+        val dokoLiveCount = DokoTrainRealtimeManager.getActiveLiveTrains(now = nowLocal).size
+        val dokoNote = if (dokoLiveCount > 0) " ＋ どこトレ${dokoLiveCount}列車" else ""
         val pubDelayed = if (isPublicTrainInfoFresh(nowLocal)) {
             publicTrainInfoByLine.values
                 .filter { it.statusKind == "delay" || it.statusKind == "suspend" }
                 .map { "${it.lineNameJa}(${it.statusLabel})" }
         } else emptyList()
         if (isLiveFeedFresh(nowLocal)) {
-            lastFetchStatus = "🟢 JR東日本 ODPTライブ更新完了（${totalFeedEntities}列車 / 遅延${totalDelayedTrains}列車 / ${timeStampLabel}）"
+            lastFetchStatus = "🟢 JR東日本 ODPTライブ更新完了（${totalFeedEntities}列車${dokoNote} / 遅延${totalDelayedTrains}列車 / ${timeStampLabel}）"
         } else if (targets.isNotEmpty() && lastAuthErrorCode in setOf(401, 403)) {
-            lastFetchStatus = "⚠️ JR東日本 ODPT認証エラー(HTTP $lastAuthErrorCode): チャレンジAPIキーを確認してください（公式運行情報・どこトレで補完中）"
-        } else if (isPublicTrainInfoFresh(nowLocal) || isDokoTrainFresh(nowLocal)) {
+            lastFetchStatus = "⚠️ JR東日本 ODPT認証エラー(HTTP $lastAuthErrorCode): チャレンジAPIキーを確認してください（公式運行情報・どこトレ${if (dokoLiveCount > 0) "${dokoLiveCount}列車" else ""}で補完中）"
+        } else if (isPublicTrainInfoFresh(nowLocal) || isDokoTrainFresh(nowLocal) || DokoTrainRealtimeManager.isOverviewFresh(nowLocal)) {
             lastFetchStatus = if (pubDelayed.isNotEmpty()) {
-                "🟢 JR東日本 公式運行情報・どこトレ更新（遅延・見合わせ ${pubDelayed.size}路線 / ${timeStampLabel}）"
+                "🟢 JR東日本 公式運行情報・どこトレ更新（遅延・見合わせ ${pubDelayed.size}路線${dokoNote} / ${timeStampLabel}）"
             } else {
-                "🟢 JR東日本 公式運行情報更新（おおむね平常運転 / ${timeStampLabel}）"
+                "🟢 JR東日本 公式運行情報・どこトレ更新（おおむね平常運転${dokoNote} / ${timeStampLabel}）"
             }
             lastMatchSummary = if (pubDelayed.isNotEmpty()) {
                 "運行情報: ${pubDelayed.take(4).joinToString(" / ")}"
@@ -1773,7 +1785,8 @@ object JrEastRealtimeManager {
     fun hasFreshDelayFeed(now: LocalDateTime = LocalDateTime.now()): Boolean =
         (isGtfsRtFeedFresh(now) && tripUpdateByTripId.isNotEmpty()) ||
             (isOdptFeedFresh(now) && totalDelayedTrains > 0) ||
-            (isDokoTrainFresh(now) && dokoDelayByTrainNo.isNotEmpty())
+            (isDokoTrainFresh(now) && dokoDelayByTrainNo.isNotEmpty()) ||
+            DokoTrainRealtimeManager.isPositionFresh(now)
 
     /**
      * 発車標・経路検索用のJR東日本リアルタイム遅延ステータスを解決する
@@ -1800,8 +1813,10 @@ object JrEastRealtimeManager {
         val gtfsFresh = isGtfsRtFeedFresh(now)
         val odptFresh = isOdptFeedFresh(now)
         val dokoFresh = isDokoTrainFresh(now)
+        val dokoPosFresh = DokoTrainRealtimeManager.isPositionFresh(now)
+        val dokoOverviewFresh = DokoTrainRealtimeManager.isOverviewFresh(now)
         val publicFresh = isPublicTrainInfoFresh(now)
-        if (!gtfsFresh && !odptFresh && !dokoFresh && !publicFresh) return null
+        if (!gtfsFresh && !odptFresh && !dokoFresh && !dokoPosFresh && !dokoOverviewFresh && !publicFresh) return null
 
         val meta = if (tripIdHint.isNotBlank()) null else ensureTripMetaCache(db)[tripNo]
         val dbTripId = tripIdHint.ifBlank { meta?.tripId.orEmpty() }
@@ -1881,9 +1896,13 @@ object JrEastRealtimeManager {
 
         // ライブフィードを一切取得できていないオフライン状態では、静的ダイヤから「リアルタイム運行情報」を捏造しない
         if (diffMin in -5..90) {
-            // 1. どこトレ(doko-train.jp)による列車番号＋同一路線の実測遅延分数（APIキー不要）
+            // 1. どこトレ(doko-train.jp)による列車番号＋同一路線の実測位置・遅延分数（APIキー不要・八高線/相模線等に対応）
+            val trainNoLabel = extractTrainNumberFromTripId(dbTripId)
+            val dokoLive = if (dokoPosFresh && trainNoLabel.isNotBlank()) {
+                DokoTrainRealtimeManager.findLiveTrain(trainNoLabel, effectiveLineName, now, ::isSameJrLineFamily)
+            } else null
             val dokoTrain = findDokoTrainDelay(dbTripId, effectiveLineName, now)
-            val dokoDelayMin = dokoTrain?.delayMinutes ?: 0
+            val dokoDelayMin = maxOf(dokoLive?.delayMinutes ?: 0, dokoTrain?.delayMinutes ?: 0)
             val dokoDelaySec = dokoDelayMin * 60
 
             // 2. 同一路線の遅延アラートのみ厳密照合（他路線の遅延を絶対に混入させない）
@@ -1902,26 +1921,64 @@ object JrEastRealtimeManager {
             val summaryMaxMin = if (lineSummary != null && lineSummary.delayedTrains > 0) {
                 (lineSummary.maxDelaySeconds / 60.0).roundToInt().coerceAtLeast(1)
             } else 0
+            val dokoOverviewMaxMin = if (dokoOverviewFresh && targetLineKey.isNotEmpty()) {
+                DokoTrainRealtimeManager.getFreshLineOverviews(now)
+                    .filter { canonicalJrLineKey(it.lineNameJa) == targetLineKey }
+                    .maxOfOrNull { it.maxDelayMinutes } ?: 0
+            } else 0
+            val effectiveLineMaxMin = maxOf(summaryMaxMin, dokoOverviewMaxMin)
 
             val lineAlert = when {
                 summaryMaxMin > 0 && publicNote != null ->
                     "最大約${summaryMaxMin}分遅れ（${lineSummary!!.delayedTrains}本）・$publicNote"
                 summaryMaxMin > 0 ->
                     "${lineSummary!!.lineNameJa}で一部列車に最大約${summaryMaxMin}分の遅れ（${lineSummary.delayedTrains}本）"
+                dokoOverviewMaxMin >= 2 && publicNote != null ->
+                    "最大約${dokoOverviewMaxMin}分遅れ（どこトレ）・$publicNote"
+                dokoOverviewMaxMin >= 2 ->
+                    "${effectiveLineName}で一部列車に最大約${dokoOverviewMaxMin}分の遅れ（どこトレ）"
                 publicNote != null -> publicNote
                 else -> null
+            }
+
+            if (dokoLive != null) {
+                val expectedTime = scheduledTime.plusSeconds(dokoDelaySec.toLong())
+                val statusBadge = if (dokoDelayMin >= 1) "約${dokoDelayMin}分遅れ" else "定刻"
+                val whereText = when {
+                    dokoLive.isRunningBetweenStations && dokoLive.fromStationName.isNotBlank() && dokoLive.toStationName.isNotBlank() ->
+                        "現在「${dokoLive.fromStationName}〜${dokoLive.toStationName}」間を走行中（どこトレ）"
+                    dokoLive.fromStationName.isNotBlank() ->
+                        "現在「${dokoLive.fromStationName}駅」停車中（どこトレ）"
+                    else -> "現在 走行中（どこトレ）"
+                }
+                val vehicleStatus = buildString {
+                    append("🚃 列車 ${dokoLive.trainNumber}：")
+                    append(whereText)
+                    if (dokoDelayMin >= 1) append("・約${dokoDelayMin}分遅れ")
+                }
+                return NishiTokyoBusRealtimeManager.DepartureRealtimeStatus(
+                    isRealtime = true,
+                    delaySeconds = dokoDelaySec,
+                    delayMinutes = dokoDelayMin,
+                    scheduledTime = scheduledTime,
+                    expectedTime = expectedTime,
+                    statusBadgeText = statusBadge,
+                    vehicleStatusText = vehicleStatus,
+                    alertText = lineAlert,
+                    vehicleLabel = dokoLive.trainNumber,
+                    currentStopName = dokoLive.fromStationName
+                )
             }
 
             if (dokoDelayMin >= 1 || lineAlert != null) {
                 val statusBadge = when {
                     dokoDelayMin >= 1 -> "約${dokoDelayMin}分遅れ"
                     publicStatus?.statusKind == "suspend" -> "運転見合"
-                    summaryMaxMin >= 1 -> "最大約${summaryMaxMin}分遅れ"
+                    effectiveLineMaxMin >= 1 -> "最大約${effectiveLineMaxMin}分遅れ"
                     publicStatus?.statusKind == "delay" -> "遅れあり"
                     else -> "運行情報"
                 }
                 val expectedTime = scheduledTime.plusSeconds(dokoDelaySec.toLong())
-                val trainNoLabel = extractTrainNumberFromTripId(dbTripId)
                 val vehicleStatus = if (dokoDelayMin >= 1) {
                     val prefix = if (trainNoLabel.isNotBlank()) "🚃 列車 $trainNoLabel" else "🚃 $effectiveLineName"
                     "$prefix：現在 約${dokoDelayMin}分遅れ"
@@ -2794,14 +2851,21 @@ object JrEastRealtimeManager {
         now: LocalDateTime = LocalDateTime.now(),
         railRouter: RailRouter? = null
     ): List<RealtimeJrTrain> {
-        // ライブフィードが6分以上古い（同梱スナップショット時刻経過やオフライン）場合は、
-        // 現在時刻の実ダイヤから毎秒連続計算して列車が止まらないようにする
+        val dokoTrains = buildDokoTrainMapEntries(lineFilter, now, railRouter)
+
+        // ライブODPTフィードが6分以上古い（APIキー未設定・オフライン等）場合は、
+        // どこトレ実測位置を優先採用しつつ、対象外路線は timetable.db の実ダイヤから連続補間する
         if (db != null && db.isOpen && !isLiveFeedFresh(now)) {
             val liveFromDb = buildLiveTimetableTrains(db, lineFilter, now, railRouter)
+            if (dokoTrains.isNotEmpty()) {
+                return mergeCoupledChuoLtdExpTrains(mergeDokoTrainsWithTimetable(liveFromDb, dokoTrains))
+            }
             if (liveFromDb.isNotEmpty()) return liveFromDb
         }
 
-        if (odptByRailwayAndNo.isEmpty()) return emptyList()
+        if (odptByRailwayAndNo.isEmpty()) {
+            return if (dokoTrains.isNotEmpty()) mergeCoupledChuoLtdExpTrains(dokoTrains) else emptyList()
+        }
 
         // VehiclePosition を「正規化路線キー|列車番号」で厳密マップ化（他路線の同名列番のGPS座標を絶対に拾わない）
         val vehicleByLineAndNo = HashMap<String, NishiTokyoBusRealtimeManager.GtfsRtVehiclePosition>(vehicleByTripId.size)
@@ -2912,7 +2976,135 @@ object JrEastRealtimeManager {
                 )
             )
         }
-        return mergeCoupledChuoLtdExpTrains(out)
+        val mergedWithDoko = mergeDokoTrainsIntoOdpt(out, dokoTrains)
+        return mergeCoupledChuoLtdExpTrains(mergedWithDoko)
+    }
+
+    /**
+     * どこトレの鮮度内リアルタイム列車リストを地図表示用 RealtimeJrTrain へ変換する
+     */
+    private fun buildDokoTrainMapEntries(
+        lineFilter: String,
+        now: LocalDateTime,
+        railRouter: RailRouter?
+    ): List<RealtimeJrTrain> {
+        val raw = DokoTrainRealtimeManager.getActiveLiveTrains(lineFilter = lineFilter, now = now)
+        if (raw.isEmpty()) return emptyList()
+        val out = ArrayList<RealtimeJrTrain>(raw.size)
+        for (t in raw) {
+            val fLat = t.fromLat
+            val fLon = t.fromLon
+            val tLat = t.toLat
+            val tLon = t.toLon
+            val latLon = when {
+                t.isRunningBetweenStations && fLat != null && fLon != null && tLat != null && tLon != null -> {
+                    val track = resolveTrackPolyline(railRouter, fLat, fLon, tLat, tLon, t.lineNameJa)
+                    interpolatePointAlongPolyline(track, 0.5)
+                }
+                fLat != null && fLon != null -> Pair(fLat, fLon)
+                tLat != null && tLon != null -> Pair(tLat, tLon)
+                else -> continue
+            }
+            val (displayLineName, colorHex) = resolveDisplayLineNameAndColor(
+                rawLineName = t.lineNameJa,
+                trainType = t.trainTypeJa,
+                headsign = t.destinationName
+            )
+            val iconKey = TrainFrontIconResolver.resolveIconKey(
+                lineName = t.lineNameJa,
+                operatorLabel = "JR東日本",
+                trainType = t.trainTypeJa,
+                headsign = t.destinationName,
+                fromName = t.fromStationName,
+                toName = t.toStationName
+            ) ?: "chuo_rapid"
+            val sectionText = when {
+                t.isRunningBetweenStations && t.fromStationName.isNotBlank() && t.toStationName.isNotBlank() ->
+                    "${t.fromStationName}〜${t.toStationName}間を走行中（どこトレ）"
+                t.fromStationName.isNotBlank() ->
+                    "${t.fromStationName}駅 停車中（どこトレ）"
+                else -> "リアルタイム運行中（どこトレ）"
+            }
+            out.add(
+                RealtimeJrTrain(
+                    id = t.id,
+                    trainNumber = t.trainNumber,
+                    lineName = displayLineName,
+                    lineColorHex = colorHex,
+                    iconKey = iconKey,
+                    lat = latLon.first,
+                    lon = latLon.second,
+                    delayMinutes = t.delayMinutes,
+                    cars = 0,
+                    fromStationName = t.fromStationName,
+                    toStationName = t.toStationName,
+                    destinationName = t.destinationName,
+                    sectionText = sectionText,
+                    isRunningBetweenStations = t.isRunningBetweenStations,
+                    sectionProgress = if (t.isRunningBetweenStations) 0.5f else 0.0f,
+                    nextStationName = t.toStationName
+                )
+            )
+        }
+        return out
+    }
+
+    /**
+     * ODPT ライブ列車一覧に対し、ODPT側に載っていない郊外路線・列車（八高線・相模線など）を
+     * どこトレ実測列車で重複なく補完する純粋関数。
+     */
+    internal fun mergeDokoTrainsIntoOdpt(
+        odptTrains: List<RealtimeJrTrain>,
+        dokoTrains: List<RealtimeJrTrain>
+    ): List<RealtimeJrTrain> {
+        if (dokoTrains.isEmpty()) return odptTrains
+        if (odptTrains.isEmpty()) return dokoTrains
+
+        val existingKeys = HashSet<String>(odptTrains.size * 2)
+        val existingDigitKeys = HashSet<String>(odptTrains.size * 2)
+        for (t in odptTrains) {
+            val lKey = canonicalJrLineKey(t.lineName).ifEmpty { t.lineName }
+            val no = t.trainNumber.trim().uppercase()
+            if (no.isNotEmpty()) {
+                existingKeys.add("$lKey|$no")
+                val dig = no.filter { it.isDigit() }.trimStart('0')
+                if (dig.length >= 2) existingDigitKeys.add("$lKey|$dig")
+            }
+        }
+
+        val merged = ArrayList<RealtimeJrTrain>(odptTrains.size + dokoTrains.size)
+        merged.addAll(odptTrains)
+        for (dt in dokoTrains) {
+            val lKey = canonicalJrLineKey(dt.lineName).ifEmpty { dt.lineName }
+            val no = dt.trainNumber.trim().uppercase()
+            val dig = no.filter { it.isDigit() }.trimStart('0')
+            if (no.isNotEmpty() && "$lKey|$no" in existingKeys) continue
+            if (dig.length >= 2 && "$lKey|$dig" in existingDigitKeys) continue
+            merged.add(dt)
+        }
+        return merged
+    }
+
+    /**
+     * ODPT未取得時: どこトレ実測が取れている路線については実測列車で置き換え、
+     * どこトレ対象外路線は timetable 補間列車を維持する純粋関数。
+     */
+    internal fun mergeDokoTrainsWithTimetable(
+        timetableTrains: List<RealtimeJrTrain>,
+        dokoTrains: List<RealtimeJrTrain>
+    ): List<RealtimeJrTrain> {
+        if (dokoTrains.isEmpty()) return timetableTrains
+        if (timetableTrains.isEmpty()) return dokoTrains
+
+        val dokoCoveredLineKeys = dokoTrains.map { canonicalJrLineKey(it.lineName).ifEmpty { it.lineName } }.toSet()
+        val out = ArrayList<RealtimeJrTrain>(timetableTrains.size + dokoTrains.size)
+        for (tt in timetableTrains) {
+            val lKey = canonicalJrLineKey(tt.lineName).ifEmpty { tt.lineName }
+            if (lKey in dokoCoveredLineKeys) continue
+            out.add(tt)
+        }
+        out.addAll(dokoTrains)
+        return out
     }
 
     /**

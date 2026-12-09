@@ -24,6 +24,20 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-10-dokotrain-realtime-position-suburban-jr",
+            date = "2026/12/10",
+            category = ChangeCategory.FEATURE,
+            title = "JR東日本「どこトレ」のリアルタイム列車位置・便別遅延に本格対応（八高線・相模線など30線区）",
+            summary = "①APIキー不要で首都圏郊外・房総・北関東・甲信接続の30線区（八高線・相模線・青梅線・伊東線・中央本線・鶴見線・南武線浜川崎支線・総武本線・外房線・内房線・成田線・鹿島線・東金線・久留里線・高崎線・両毛線・吾妻線・上越線・信越本線・烏山線・日光線・水戸線・水郡線・常磐線）のリアルタイム列車位置と遅延分数を取得する DokoTrainRealtimeManager を新設しました。②lines_status.json（約6.8KB）で在線中の路線のみ判定して {lineId}.json をETag/304付き取得し、全1,447駅の座標マスタ（dokotrain_stations.json・約65KB）を同梱することで通信量を最小化しました。③ODPTに列車位置が出ない郊外路線を地図上の列車レーダーへ重複なく自動補完し、発車標（定刻在線位置・便別遅れ）および運行情報ボードにも連携しました。",
+            modifiedFiles = listOf(
+                "DokoTrainRealtimeManager.kt",
+                "JrEastRealtimeManager.kt",
+                "MainActivity.kt",
+                "dokotrain_stations.json",
+                "DokoTrainRealtimeManagerTest.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-10-refine-onboarding-copy-and-visuals",
             date = "2026/12/10",
             category = ChangeCategory.UI,
