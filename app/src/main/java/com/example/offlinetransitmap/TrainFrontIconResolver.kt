@@ -262,8 +262,12 @@ object TrainFrontIconResolver {
         if (lineLower.contains("両毛") || lineLower.contains("吾妻") || lineLower.contains("上越")) return "ryomo_211"
         if (lineLower.contains("鹿島線")) return "boso_e131"
 
-        // 相模線（京王相模原線と区別）
-        if (lineLower.contains("相模") && !lineLower.contains("相模原") && !lineLower.contains("京王") && !opLower.contains("京王")) {
+        // 相模線（京王相模原線・相模鉄道・小田急と厳密に区別）
+        if (lineLower.contains("相模線") ||
+            (lineLower.contains("相模") && !lineLower.contains("相模原") && !lineLower.contains("相模鉄道") && !lineLower.contains("相鉄") &&
+                !lineLower.contains("京王") && !lineLower.contains("小田急") &&
+                !opLower.contains("京王") && !opLower.contains("相鉄") && !opLower.contains("小田急"))
+        ) {
             return "sagami"
         }
 

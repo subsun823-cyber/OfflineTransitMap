@@ -24,6 +24,22 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-10-fix-keio-sagamihara-misclassified-as-sagami",
+            date = "2026/12/10",
+            category = ChangeCategory.FIX,
+            title = "京王相模原線の一部列車がJR相模線と誤判定される不具合を修正",
+            summary = "路線名「相模原線」「京王相模原線」が部分一致「相模」にヒットし、特に橋本発着便などでJR相模線（4両編成・E131系背景写真・ティール色・JRリアルタイム相模線キー）へ誤判定されていた箇所を全6モジュール横断で修正しました（PlatformAndCarResolver / TrainWatermark / TrainLcdMonitor / JrEastRealtimeManager / TrainLcdIntroAnimation / TrainFrontIconResolver）。",
+            modifiedFiles = listOf(
+                "PlatformAndCarResolver.kt",
+                "TrainWatermark.kt",
+                "TrainLcdMonitor.kt",
+                "JrEastRealtimeManager.kt",
+                "TrainLcdIntroAnimation.kt",
+                "TrainFrontIconResolver.kt",
+                "ShizuokaAndPrivateRailCarFormationTest.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-09-jr-central-service-status-feed",
             date = "2026/12/09",
             category = ChangeCategory.FEATURE,

@@ -540,7 +540,7 @@ object JrEastRealtimeManager {
             clean.contains("京葉") -> "keiyo"
             clean.contains("宇都宮") || clean.contains("東北本線") -> "utsunomiya"
             clean.contains("高崎") -> "takasaki"
-            clean.contains("相模") -> "sagami"
+            clean.contains("相模線") || (clean.contains("相模") && !clean.contains("相模原") && !clean.contains("京王") && !clean.contains("小田急") && !clean.contains("相鉄") && !clean.contains("相模鉄道")) -> "sagami"
             clean.contains("相鉄直通") -> "sotetsu_direct"
             clean.contains("鶴見") -> "tsurumi"
             clean.contains("内房") -> "uchibo"

@@ -97,7 +97,7 @@ fun resolveTrainSideViewSpec(
     val isNambu = ln.contains("南武線")
     val isKeihin = ln.contains("京浜東北") || ln.contains("根岸")
     val isYamanote = ln.contains("山手")
-    val isKeio = op.contains("京王") || ln.contains("京王") || ln.contains("高尾線") || ln.contains("井の頭")
+    val isKeio = op.contains("京王") || ln.contains("京王") || ln.contains("高尾線") || ln.contains("相模原線") || ln.contains("競馬場線") || ln.contains("動物園線") || ln.contains("井の頭")
     val isTokyu = op.contains("東急") || ln.contains("東急") || ln.contains("東横") || ln.contains("田園都市")
     val isTobu = op.contains("東武") || ln.contains("東武") || ln.contains("東上") || ln.contains("スカイツリー")
     val isGotembaLtdExp = ln.contains("ふじさん") || trainType.contains("ふじさん") ||

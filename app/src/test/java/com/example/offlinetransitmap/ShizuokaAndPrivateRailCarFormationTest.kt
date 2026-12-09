@@ -135,4 +135,42 @@ class ShizuokaAndPrivateRailCarFormationTest {
             assertEquals("Invalid JPEG header for $k.jpg", 0xD8.toByte(), hdr[1])
         }
     }
+
+    @Test
+    fun keioSagamiharaLine_isNeverMisclassifiedAsJrSagamiLine() {
+        // 1. 両数判定: 橋本発・橋本行の京王相模原線（"相模原線" / "京王相模原線"）がJR相模線4両へ誤判定されないこと
+        assertEquals(8, PlatformAndCarResolver.resolveCarCount("相模原線", "各駅停車", false, "調布", "橋本", "京王電鉄"))
+        assertEquals(8, PlatformAndCarResolver.resolveCarCount("相模原線", "各駅停車", false, "橋本", "新宿", ""))
+        assertEquals(10, PlatformAndCarResolver.resolveCarCount("京王相模原線", "特急", false, "橋本", "新宿", "京王電鉄"))
+        assertEquals(10, PlatformAndCarResolver.resolveCarCount("相模原線", "区間急行", false, "調布", "本八幡", "京王電鉄"))
+        // 本物のJR相模線は引き続き4両
+        assertEquals(4, PlatformAndCarResolver.resolveCarCount("相模線", "各駅停車", false, "橋本", "茅ケ崎", "JR東日本"))
+
+        // 2. 背景車両写真: 橋本駅で相模原線を選択した際にJR相模線(sagami_e131)にならず京王(keio_line)になること
+        val hashimotoLines = listOf(
+            StationLine("京王相模原線", 0xFFDD0077, "京王電鉄"),
+            StationLine("相模線", 0xFF009793, "JR東日本"),
+            StationLine("横浜線", 0xFF80C241, "JR東日本")
+        )
+        assertEquals("keio_line", TrainPhotoResolver.resolvePhotoKey("橋本駅", hashimotoLines, "相模原線", emptyList()))
+        assertEquals("keio_line", TrainPhotoResolver.resolvePhotoKey("橋本駅", hashimotoLines, "京王相模原線", emptyList()))
+        assertEquals("sagami_e131", TrainPhotoResolver.resolvePhotoKey("橋本駅", hashimotoLines, "相模線", emptyList()))
+
+        // 3. 車内LCD路線テーマ: "相模原線"（京王冠称なし）が相模線ティールではなく京王KOピンクになること
+        val sagamiharaTheme = resolveTrainLineTheme("相模原線", "", 0L)
+        assertEquals("KO", sagamiharaTheme.linePrefix)
+        assertTrue(sagamiharaTheme.isCircleBadge)
+        val sagamiTheme = resolveTrainLineTheme("相模線", "JR東日本", 0L)
+        assertEquals("", sagamiTheme.linePrefix)
+
+        // 4. JR東日本リアルタイム路線キー: 相模原線・京王相模原線が "sagami" にならないこと
+        assertTrue(JrEastRealtimeManager.canonicalJrLineKey("相模原線") != "sagami")
+        assertTrue(JrEastRealtimeManager.canonicalJrLineKey("京王相模原線") != "sagami")
+        assertEquals("sagami", JrEastRealtimeManager.canonicalJrLineKey("相模線"))
+
+        // 5. 正面アイコン＆LCDイントロ側面図: "相模原線" が京王車両になること
+        assertEquals("keio_9000", TrainFrontIconResolver.resolveIconKey(lineName = "相模原線"))
+        assertEquals("sagami", TrainFrontIconResolver.resolveIconKey(lineName = "相模線"))
+        assertEquals("KEIO 9000", resolveTrainSideViewSpec("相模原線", "", androidx.compose.ui.graphics.Color(0xFFDD0077), "各駅停車", "橋本").seriesLabel)
+    }
 }

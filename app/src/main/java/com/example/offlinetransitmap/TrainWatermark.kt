@@ -221,7 +221,9 @@ object TrainPhotoResolver {
             if (depLine.contains("相鉄")) {
                 return "sotetsu_jr"
             }
-            if (depLine.contains("相模") && !depLine.contains("相模原")) {
+            if (depLine.contains("相模線") ||
+                (depLine.contains("相模") && !depLine.contains("相模原") && !depLine.contains("京王") && !depLine.contains("小田急") && !depLine.contains("相鉄") && !depLine.contains("相模鉄道"))
+            ) {
                 return "sagami_e131"
             }
             if ((depLine.contains("常磐") && depLine.contains("特急")) ||
@@ -269,10 +271,19 @@ object TrainPhotoResolver {
         val lineLower = targetLine.lowercase()
         val stationLower = cleanSt.lowercase()
 
+        val isExplicitJrSagamiLine: (String) -> Boolean = { raw ->
+            val low = raw.lowercase()
+            low.contains("相模線") || (
+                low.contains("相模") && !low.contains("相模原") &&
+                    !low.contains("京王") && !low.contains("小田急") &&
+                    !low.contains("相鉄") && !low.contains("相模鉄道")
+                )
+        }
+
         return when {
-            // JR 相模線: E131系500番台
-            (lineLower.contains("相模") && !lineLower.contains("相模原") && !lineLower.contains("京王") && !lineLower.contains("小田急")) ||
-                    (cleanSt in SAGAMI_STATIONS && (lineLower.contains("相模") || (lineLower.isBlank() && departures.any { it.lineName.contains("相模") }))) ||
+            // JR 相模線: E131系500番台（京王相模原線や橋本駅での京王便を絶対に誤判定しない）
+            isExplicitJrSagamiLine(lineLower) ||
+                    (cleanSt in SAGAMI_STATIONS && lineLower.isBlank() && departures.any { isExplicitJrSagamiLine(it.lineName) }) ||
                     (cleanSt in SAGAMI_STATIONS && cleanSt !in setOf("茅ケ崎", "茅ヶ崎", "海老名", "厚木", "橋本")) -> "sagami_e131"
 
             // 相鉄・JR直通線 / 相鉄各線: 相鉄12000系

@@ -324,9 +324,14 @@ object PlatformAndCarResolver {
         }
 
         // 2. JR相模線（茅ケ崎〜橋本：E131系500番台 4両ワンマン編成）
-        if ((line.contains("相模") && !line.contains("相模原") && !line.contains("京王") && !line.contains("小田急")) ||
-            (curSt in sagamiStations && (line.contains("相模") || line.isBlank())) ||
-            (dest in sagamiStations && (line.contains("相模") || line.isBlank()))
+        // ※ 京王相模原線（「相模原線」「京王相模原線」）や橋本・海老名・厚木・茅ヶ崎等の共用接続駅を誤判定しないよう厳密分離
+        val isNonJrSagami = line.contains("相模原") || line.contains("京王") || line.contains("小田急") ||
+            line.contains("相鉄") || line.contains("相模鉄道") ||
+            op.contains("京王") || op.contains("小田急") || op.contains("相鉄") || op.contains("相模鉄道") || op.contains("都営")
+        val isExplicitSagamiLine = !isNonJrSagami && (line.contains("相模線") || line.contains("相模"))
+        val sagamiOnlyStations = sagamiStations - setOf("橋本", "海老名", "厚木", "茅ケ崎", "茅ヶ崎")
+        if (isExplicitSagamiLine ||
+            (!isNonJrSagami && line.isBlank() && (curSt in sagamiOnlyStations || dest in sagamiOnlyStations))
         ) {
             return 4
         }

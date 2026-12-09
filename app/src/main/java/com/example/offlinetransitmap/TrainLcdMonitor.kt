@@ -9524,7 +9524,7 @@ fun resolveTrainLineTheme(
     val (officialColor, prefix, isCircle) = when {
         cleanLine.contains("八高") -> Triple(Color(0xFFA8A39D), "", false)
         cleanLine.contains("川越") && !cleanLine.contains("埼京") -> Triple(Color(0xFF00AC9A), "", false)
-        cleanLine.contains("相模") && !cleanLine.contains("京王") && !cleanLine.contains("小田急") -> Triple(Color(0xFF009793), "", false)
+        cleanLine.contains("相模線") || (cleanLine.contains("相模") && !cleanLine.contains("相模原") && !cleanLine.contains("京王") && !cleanLine.contains("小田急") && !cleanLine.contains("相鉄") && !cleanLine.contains("相模鉄道") && !operatorLabel.contains("京王") && !operatorLabel.contains("相鉄")) -> Triple(Color(0xFF009793), "", false)
         cleanLine.contains("埼京") -> Triple(Color(0xFF00AC9A), "JA", false)
         (cleanLine.contains("中央") && cleanLine.contains("特急")) || cleanLine.contains("あずさ") || cleanLine.contains("かいじ") || cleanLine.contains("富士回遊") ->
             Triple(Color(0xFF7E22CE), "CO", false)
@@ -15850,8 +15850,11 @@ fun resolveRealisticCarCount(trainLeg: RouteLeg): Int {
         "門沢橋", "社家", "厚木", "海老名", "入谷", "相武台下", "下溝", "原当麻",
         "番田", "上溝", "南橋本", "橋本"
     )
-    if ((line.contains("相模") && !line.contains("相模原") && !line.contains("京王") && !line.contains("小田急")) ||
-        allStops.any { it in sagamiLineStations && it !in setOf("橋本", "海老名", "茅ケ崎", "茅ヶ崎", "厚木") }
+    val isNonJrSagamiLeg = line.contains("相模原") || line.contains("京王") || line.contains("小田急") ||
+        line.contains("相鉄") || line.contains("相模鉄道") ||
+        trainLeg.operatorLabel.contains("京王") || trainLeg.operatorLabel.contains("小田急") || trainLeg.operatorLabel.contains("相鉄")
+    if ((!isNonJrSagamiLeg && (line.contains("相模線") || line.contains("相模"))) ||
+        (!isNonJrSagamiLeg && allStops.any { it in sagamiLineStations && it !in setOf("橋本", "海老名", "茅ケ崎", "茅ヶ崎", "厚木") })
     ) {
         return 4
     }
