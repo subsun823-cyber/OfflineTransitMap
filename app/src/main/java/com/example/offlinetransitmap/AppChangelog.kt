@@ -24,6 +24,20 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-10-first-launch-feature-onboarding",
+            date = "2026/12/10",
+            category = ChangeCategory.FEATURE,
+            title = "初回起動時の機能紹介（オンボーディング）画面を新設",
+            summary = "①初回起動時にアプリ主要5機能（オフライン地図＆乗換案内、実車再現の車内LCD＆60fps追従ナビ、駅時刻表＆発車案内、JR東日本・JR東海・私鉄・バスのリアルタイム運行情報、AI旅行プランナー・制覇トラッカー・防災／趣味ツール）をスワイプ式スライドとミニプレビュー付きで紹介する OnboardingScreen を新設しました。②完了状態（has_completed_onboarding）を永続化し、初回完了後は次回以降スキップされ、位置情報権限ダイアログも機能紹介の後に自然に表示されるよう制御しました。③設定画面から「アプリの機能紹介をもう一度見る」でいつでも再表示できるようにしました。",
+            modifiedFiles = listOf(
+                "OnboardingScreen.kt",
+                "AppSettings.kt",
+                "MainActivity.kt",
+                "SettingsScreen.kt",
+                "OnboardingScreenTest.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-10-fix-keio-sagamihara-misclassified-as-sagami",
             date = "2026/12/10",
             category = ChangeCategory.FIX,

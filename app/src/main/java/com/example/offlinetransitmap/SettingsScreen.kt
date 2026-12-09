@@ -107,7 +107,8 @@ fun SettingsScreen(
     onChange: (AppPreferences) -> Unit,
     dataNote: String = "",
     onMapUpdated: () -> Unit = {},
-    onStartDemoNavigation: ((Itinerary) -> Unit)? = null
+    onStartDemoNavigation: ((Itinerary) -> Unit)? = null,
+    onShowOnboarding: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1371,6 +1372,18 @@ fun SettingsScreen(
                         ) {
                             Text("コピー", style = MaterialTheme.typography.labelMedium)
                         }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onShowOnboarding,
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp)
+                    ) {
+                        Text(
+                            text = "アプリの機能紹介をもう一度見る",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }

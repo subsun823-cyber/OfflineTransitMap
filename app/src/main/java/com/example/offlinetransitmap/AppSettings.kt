@@ -52,7 +52,9 @@ data class AppPreferences(
     // 地図上に表示・受信するリアルタイムバス事業者の選択（OFFの会社は通信もスキップ）
     val showRealtimeNishiTokyoBus: Boolean = true,
     val showRealtimeKeioBus: Boolean = true,
-    val showRealtimeKanachuBus: Boolean = true
+    val showRealtimeKanachuBus: Boolean = true,
+    // 初回起動時の機能紹介（オンボーディング）を表示済みかどうか
+    val hasCompletedOnboarding: Boolean = false
 ) {
     fun enabledRealtimeBusOperators(): Set<String> = buildSet {
         if (showRealtimeNishiTokyoBus) add(MultiBusRealtimeManager.OP_NISHITOKYO)
@@ -88,7 +90,8 @@ class AppSettings(private val storage: SharedPreferences) {
             geminiApiKey = storage.getString("gemini_api_key", "") ?: "",
             showRealtimeNishiTokyoBus = storage.getBoolean("show_rt_bus_nishitokyo", true),
             showRealtimeKeioBus = storage.getBoolean("show_rt_bus_keio", true),
-            showRealtimeKanachuBus = storage.getBoolean("show_rt_bus_kanachu", true)
+            showRealtimeKanachuBus = storage.getBoolean("show_rt_bus_kanachu", true),
+            hasCompletedOnboarding = storage.getBoolean("has_completed_onboarding", false)
         )
     )
         private set
@@ -119,6 +122,7 @@ class AppSettings(private val storage: SharedPreferences) {
             .putBoolean("show_rt_bus_nishitokyo", preferences.showRealtimeNishiTokyoBus)
             .putBoolean("show_rt_bus_keio", preferences.showRealtimeKeioBus)
             .putBoolean("show_rt_bus_kanachu", preferences.showRealtimeKanachuBus)
+            .putBoolean("has_completed_onboarding", preferences.hasCompletedOnboarding)
             .apply()
         value = preferences
     }

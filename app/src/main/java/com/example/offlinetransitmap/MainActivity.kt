@@ -131,6 +131,7 @@ class MainActivity : ComponentActivity() {
             val settings = remember {
                 AppSettings(applicationContext.getSharedPreferences("app_settings", Context.MODE_PRIVATE))
             }
+            var replayOnboarding by rememberSaveable { mutableStateOf(false) }
             val dark = settings.value.theme.isDark(isSystemInDarkTheme())
             OfflineTransitMapTheme(darkTheme = dark) {
                 val surface = MaterialTheme.colorScheme.surface.toArgb()
@@ -144,13 +145,38 @@ class MainActivity : ComponentActivity() {
                         isAppearanceLightNavigationBars = !dark
                     }
                 }
-                PreparedOfflineApp { dataNote ->
-                    MapScreen(
-                        settings = settings,
-                        darkTheme = dark,
-                        dataNote = dataNote,
-                        openTripPlannerNonce = openTripPlannerNonce
+                if (!settings.value.hasCompletedOnboarding) {
+                    AppOnboardingScreen(
+                        isReplay = false,
+                        onFinish = {
+                            settings.update(settings.value.copy(hasCompletedOnboarding = true))
+                        }
                     )
+                } else {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        PreparedOfflineApp { dataNote ->
+                            MapScreen(
+                                settings = settings,
+                                darkTheme = dark,
+                                dataNote = dataNote,
+                                openTripPlannerNonce = openTripPlannerNonce,
+                                onShowOnboarding = { replayOnboarding = true }
+                            )
+                        }
+                        AnimatedVisibility(
+                            visible = replayOnboarding,
+                            enter = fadeIn(tween(200)),
+                            exit = fadeOut(tween(180)),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(50f)
+                        ) {
+                            AppOnboardingScreen(
+                                isReplay = true,
+                                onFinish = { replayOnboarding = false }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -220,7 +246,8 @@ fun MapScreen(
     settings: AppSettings,
     darkTheme: Boolean,
     dataNote: String,
-    openTripPlannerNonce: Int = 0
+    openTripPlannerNonce: Int = 0,
+    onShowOnboarding: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val preferences = settings.value
@@ -2766,7 +2793,8 @@ fun MapScreen(
                                 demoItin.legs.firstOrNull()?.stopCoords?.firstOrNull()?.let { pt ->
                                     targetCameraPoint = pt
                                 }
-                            }
+                            },
+                            onShowOnboarding = onShowOnboarding
                         )
                     }
                 }
