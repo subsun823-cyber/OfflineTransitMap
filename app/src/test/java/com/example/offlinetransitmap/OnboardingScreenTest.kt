@@ -31,13 +31,11 @@ class OnboardingScreenTest {
 
         for (slide in slides) {
             assertTrue("id must not be blank", slide.id.isNotBlank())
-            assertTrue("stepLabel must not be blank", slide.stepLabel.isNotBlank())
             assertTrue("title must not be blank", slide.title.isNotBlank())
-            assertTrue("subtitle must not be blank", slide.subtitle.isNotBlank())
-            assertEquals("each slide should have 3 highlights", 3, slide.highlights.size)
-            for (hl in slide.highlights) {
-                assertTrue("highlight title must not be blank", hl.title.isNotBlank())
-                assertTrue("highlight caption must not be blank", hl.caption.isNotBlank())
+            assertTrue("description must not be blank", slide.description.isNotBlank())
+            assertEquals("each slide should have 3 concise points", 3, slide.points.size)
+            for (point in slide.points) {
+                assertTrue("point must not be blank", point.isNotBlank())
             }
         }
     }

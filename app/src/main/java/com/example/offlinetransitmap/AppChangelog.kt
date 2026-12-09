@@ -24,6 +24,17 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-10-refine-onboarding-copy-and-visuals",
+            date = "2026/12/10",
+            category = ChangeCategory.UI,
+            title = "初回機能紹介画面の文章と図解を落ち着いた自然な表現へ刷新",
+            summary = "初回起動時の機能紹介画面について、英語バッジ・背景グラデーション円・宣伝調のキャッチコピーやチェックリスト枠といった過度な装飾を廃止しました。文章を実用品らしい簡潔で素直な日本語に改め、地図（公園・川・線路の破線表現）・駅時刻表・車内LCD・運行情報一覧・日常機能の5つの図解も実際のアプリ画面に即した落ち着いた配色とレイアウトに統一しました。",
+            modifiedFiles = listOf(
+                "OnboardingScreen.kt",
+                "OnboardingScreenTest.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-10-first-launch-feature-onboarding",
             date = "2026/12/10",
             category = ChangeCategory.FEATURE,
