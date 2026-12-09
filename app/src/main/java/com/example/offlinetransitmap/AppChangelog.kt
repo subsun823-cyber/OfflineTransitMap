@@ -24,6 +24,19 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-09-nav-map-smooth-60fps-and-no-route-overshoot",
+            date = "2026/12/09",
+            category = ChangeCategory.FIX,
+            title = "ナビ中の下部地図の安定化・60fps滑らか追従化およびルート青線の通り越しバグを修正",
+            summary = "①ナビ中（特に電車・バス乗車時）にGPS測位間隔（3秒）より自律航法の発動閾値（2.5秒）が短く3秒ごとに推測航法が誤発動→引き戻しを繰り返していた不安定要因を解消し、フォアグラウンド走行中のGPS間隔を1秒、自律航法閾値を4.5秒へ整合させました。②SmoothMapNavTracker で目標距離を超過しても巡航速度の55%で前進し続けていたバグと過剰外挿を撤廃し、局所連続ウィンドウ射影・指数平滑減速・ハードガードにより現在地がルートの青線を通り越したり角で飛び出す現象を根絶しました。③青いルート線の先端トリミングを電車・バス含む全モード＆900頂点超の長距離路線へ拡大し、常に補間後の現在地アイコン座標と同期更新するよう改善しました。④ナビ走行時の描画ループを従来の20〜30fps＋不等間隔sleepから真の60fps VSYNC（サブピクセルカメラ追従＋フレームレート非依存指数補間）へ刷新し、カクつきを解消しました。",
+            modifiedFiles = listOf(
+                "MapLibreMapView.kt",
+                "Navigation.kt",
+                "TransitDeadReckoningEngine.kt",
+                "PowerOptimizationPolicyTest.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-08-jr315-lcd-minutes-and-transfers",
             date = "2026/12/08",
             category = ChangeCategory.UI,

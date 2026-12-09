@@ -8,27 +8,28 @@ class PowerOptimizationPolicyTest {
 
     @Test
     fun navFrameIntervalAdaptsToMovementModeAndBatterySaver() {
-        assertEquals(33_000_000L, resolveNavFrameIntervalNs(isTrainNav = false, isStationary = false, isCameraSettled = true, batterySaverMode = false))
-        assertEquals(66_000_000L, resolveNavFrameIntervalNs(isTrainNav = false, isStationary = false, isCameraSettled = true, batterySaverMode = true))
+        // 通常走行中は電車・徒歩/自転車ともに60fps（16ms）で滑らかに描画
+        assertEquals(16_000_000L, resolveNavFrameIntervalNs(isTrainNav = false, isStationary = false, isCameraSettled = true, batterySaverMode = false))
+        assertEquals(33_000_000L, resolveNavFrameIntervalNs(isTrainNav = false, isStationary = false, isCameraSettled = true, batterySaverMode = true))
 
-        assertEquals(50_000_000L, resolveNavFrameIntervalNs(isTrainNav = true, isStationary = false, isCameraSettled = true, batterySaverMode = false))
-        assertEquals(83_000_000L, resolveNavFrameIntervalNs(isTrainNav = true, isStationary = false, isCameraSettled = true, batterySaverMode = true))
+        assertEquals(16_000_000L, resolveNavFrameIntervalNs(isTrainNav = true, isStationary = false, isCameraSettled = true, batterySaverMode = false))
+        assertEquals(50_000_000L, resolveNavFrameIntervalNs(isTrainNav = true, isStationary = false, isCameraSettled = true, batterySaverMode = true))
 
         assertEquals(200_000_000L, resolveNavFrameIntervalNs(isTrainNav = false, isStationary = true, isCameraSettled = true, batterySaverMode = false))
         assertEquals(500_000_000L, resolveNavFrameIntervalNs(isTrainNav = false, isStationary = true, isCameraSettled = true, batterySaverMode = true))
 
-        // カメラ補間中（3D/2D切替直後など）は静止判定でもスムーズに収束させる
-        assertEquals(33_000_000L, resolveNavFrameIntervalNs(isTrainNav = false, isStationary = true, isCameraSettled = false, batterySaverMode = false))
+        // カメラ補間中（3D/2D切替直後など）は静止判定でも60fpsでスムーズに収束させる
+        assertEquals(16_000_000L, resolveNavFrameIntervalNs(isTrainNav = false, isStationary = true, isCameraSettled = false, batterySaverMode = false))
     }
 
     @Test
     fun navGpsProfileAdaptsToPhaseStationaryBackgroundAndBatterySaver() {
         val walkMoving = resolveNavGpsProfile(GuidanceKind.WALK, isStationary = false, isTrainOrBus = false, batterySaverMode = false)
-        assertEquals(2_000L, walkMoving.gpsMinTimeMs)
-        assertEquals(3f, walkMoving.gpsMinDistanceM, 0.01f)
+        assertEquals(1_000L, walkMoving.gpsMinTimeMs)
+        assertEquals(1.5f, walkMoving.gpsMinDistanceM, 0.01f)
 
         val bikeMoving = resolveNavGpsProfile(GuidanceKind.BICYCLE, isStationary = false, isTrainOrBus = false, batterySaverMode = false)
-        assertEquals(1_500L, bikeMoving.gpsMinTimeMs)
+        assertEquals(1_000L, bikeMoving.gpsMinTimeMs)
 
         val stationary = resolveNavGpsProfile(GuidanceKind.WALK, isStationary = true, isTrainOrBus = false, batterySaverMode = false)
         assertTrue(stationary.gpsMinTimeMs >= 5_000L)
@@ -39,16 +40,64 @@ class PowerOptimizationPolicyTest {
         assertTrue(wait.gpsMinDistanceM >= 25f)
 
         val ride = resolveNavGpsProfile(GuidanceKind.RIDE, isStationary = false, isTrainOrBus = true, batterySaverMode = false)
-        assertEquals(3_000L, ride.gpsMinTimeMs)
-        assertEquals(15f, ride.gpsMinDistanceM, 0.01f)
+        assertEquals(1_000L, ride.gpsMinTimeMs)
+        assertEquals(5f, ride.gpsMinDistanceM, 0.01f)
 
         val bgRide = resolveNavGpsProfile(GuidanceKind.RIDE, isStationary = false, isTrainOrBus = true, batterySaverMode = false, isAppForeground = false)
         assertTrue(bgRide.gpsMinTimeMs >= 5_000L)
+        assertTrue(bgRide.gpsMinDistanceM >= 25f)
         assertTrue(bgRide.tickerIntervalMs >= 4_000L)
 
         val saverWalk = resolveNavGpsProfile(GuidanceKind.WALK, isStationary = false, isTrainOrBus = false, batterySaverMode = true)
         assertTrue(saverWalk.gpsMinTimeMs > walkMoving.gpsMinTimeMs)
         assertTrue(saverWalk.gpsMinDistanceM > walkMoving.gpsMinDistanceM)
+    }
+
+    @Test
+    fun smoothMapNavTracker_neverOvershootsBlueRouteAndTrimsLongRailPaths() {
+        val tracker = SmoothMapNavTracker()
+        // 1,200頂点（従来の900頂点上限を超える長距離路線）を構築
+        val longRailPath = (0..1200).map { i -> Pair(35.6500 + i * 0.0001, 139.3400) }
+        tracker.setMasterPolyline(longRailPath)
+        val totalLen = tracker.totalLengthMeters
+        assertTrue(totalLen > 10_000.0)
+
+        // 1. 走行中の1Hz GPS追従＋60fpsステップ補間
+        var tMs = 1_000_000L
+        tracker.onLocationFix(35.6500, 139.3400, true, 20.0, true, 0.0, 800.0, nowMs = tMs)
+        tMs += 1000L
+        tracker.onLocationFix(35.65018, 139.3400, true, 20.0, true, 0.0, 800.0, nowMs = tMs)
+        repeat(60) {
+            tMs += 16L
+            tracker.stepFrame(0.016, lookAheadMeters = 70.0, nowMs = tMs)
+        }
+        assertTrue(tracker.isLockedOnPath)
+        val trimmed = tracker.buildTrimmedWalkRouteGeoJson()
+        assertTrue("1200頂点超でも青線トリミングGeoJSONが生成されること", !trimmed.isNullOrBlank())
+        assertTrue(
+            "トリミング青線の先頭頂点が現在地アイコンのdisplayLon/displayLatと完全一致すること",
+            trimmed!!.contains("[${tracker.displayLon},${tracker.displayLat}]")
+        )
+
+        // 2. 急減速・停車時に目標位置を通り越して飛び出さないこと（従来の55%巡航バグ回帰テスト）
+        val stopLat = 35.65030
+        tMs += 1000L
+        tracker.onLocationFix(stopLat, 139.3400, true, 0.0, true, 0.0, 800.0, nowMs = tMs)
+        val maxAllowedLat = stopLat + 0.00015 // 許容16m以内（従来バグでは+30〜60m以上暴走していた）
+        repeat(120) {
+            tMs += 16L
+            tracker.stepFrame(0.016, lookAheadMeters = 70.0, nowMs = tMs)
+            assertTrue("停車後に現在地が青線先方へ飛び出さないこと: ${tracker.displayLat}", tracker.displayLat <= maxAllowedLat)
+        }
+
+        // 3. ルート終端付近でも絶対にルート長を超過しないこと
+        tMs += 1000L
+        tracker.onLocationFix(longRailPath.last().first, 139.3400, true, 22.0, true, 0.0, 800.0, nowMs = tMs)
+        repeat(90) {
+            tMs += 16L
+            tracker.stepFrame(0.016, lookAheadMeters = 70.0, nowMs = tMs)
+            assertTrue("終端超過禁止", tracker.currentAlongMeters <= totalLen + 1e-6)
+        }
     }
 
     @Test

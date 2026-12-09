@@ -108,9 +108,9 @@ internal fun resolveNavGpsProfile(
             NavGpsProfile(10_000L, 25f, 30_000L, 50f, 5_000L)
         }
         kind == GuidanceKind.RIDE || isTrainOrBus -> if (batterySaverMode) {
-            NavGpsProfile(5_000L, 25f, 45_000L, 80f, 3_000L)
+            NavGpsProfile(3_000L, 15f, 45_000L, 80f, 2_000L)
         } else {
-            NavGpsProfile(3_000L, 15f, 30_000L, 50f, 2_000L)
+            NavGpsProfile(1_000L, 5f, 30_000L, 50f, 1_000L)
         }
         isStationary -> if (batterySaverMode) {
             NavGpsProfile(8_000L, 12f, 60_000L, 100f, 8_000L)
@@ -118,14 +118,14 @@ internal fun resolveNavGpsProfile(
             NavGpsProfile(5_000L, 8f, 30_000L, 50f, 5_000L)
         }
         kind == GuidanceKind.BICYCLE -> if (batterySaverMode) {
-            NavGpsProfile(3_000L, 6f, 45_000L, 80f, 5_000L)
+            NavGpsProfile(2_500L, 5f, 45_000L, 80f, 4_000L)
         } else {
-            NavGpsProfile(1_500L, 3f, 30_000L, 50f, 3_000L)
+            NavGpsProfile(1_000L, 2f, 30_000L, 50f, 2_000L)
         }
         else -> if (batterySaverMode) {
-            NavGpsProfile(4_000L, 6f, 45_000L, 80f, 5_000L)
+            NavGpsProfile(3_000L, 5f, 45_000L, 80f, 4_000L)
         } else {
-            NavGpsProfile(2_000L, 3f, 30_000L, 50f, 3_000L)
+            NavGpsProfile(1_000L, 1.5f, 30_000L, 50f, 2_000L)
         }
     }
     if (isAppForeground) return base
@@ -1601,14 +1601,28 @@ class NavigationService : Service() {
                 alert("near_$cur", "まもなく${leg.toName}", "降りる準備をしてください(${hm(arr)}着予定)")
             }
 
-            // 乗車中も前方ルートを道路ネットワークに沿ってリアルタイム追従更新
+            // 乗車中も前方ルートを線路・道路ポリライン上の射影点からリアルタイム追従更新（線路外への斜め折れ・ズレを防止）
             if (lastLocation != null && leg.path.size >= 2) {
                 val curLat = lastLocation!!.latitude
                 val curLon = lastLocation!!.longitude
-                val (closestSegIdx, _) = findClosestSegment(curLat, curLon, leg.path)
+                val (closestSegIdx, distToSegM) = findClosestSegment(curLat, curLon, leg.path)
+                val segStart = leg.path[closestSegIdx.coerceIn(0, leg.path.size - 2)]
+                val segEnd = leg.path[(closestSegIdx + 1).coerceIn(1, leg.path.size - 1)]
+                val snappedHead = if (distToSegM <= 800.0) {
+                    val cosLat = kotlin.math.cos(Math.toRadians(curLat))
+                    val bx = (segEnd.second - segStart.second) * cosLat
+                    val by = segEnd.first - segStart.first
+                    val px = (curLon - segStart.second) * cosLat
+                    val py = curLat - segStart.first
+                    val lenSq = bx * bx + by * by
+                    val t = if (lenSq > 1e-12) ((px * bx + py * by) / lenSq).coerceIn(0.0, 1.0) else 0.0
+                    Pair(segStart.first + (segEnd.first - segStart.first) * t, segStart.second + (segEnd.second - segStart.second) * t)
+                } else {
+                    Pair(curLat, curLon)
+                }
                 val nextIdx = (closestSegIdx + 1).coerceAtMost(leg.path.size - 1)
-                val rideRemaining = ArrayList<Pair<Double, Double>>()
-                rideRemaining.add(Pair(curLat, curLon))
+                val rideRemaining = ArrayList<Pair<Double, Double>>(leg.path.size - nextIdx + 1)
+                rideRemaining.add(snappedHead)
                 rideRemaining.addAll(leg.path.subList(nextIdx, leg.path.size))
                 val afterRidePaths = legs.subList(busIdx[cur] + 1, legs.size).flatMap { it.path }
                 updateRemainingPathIfNeeded(rideRemaining + afterRidePaths)

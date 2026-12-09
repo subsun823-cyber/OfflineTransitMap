@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -349,7 +350,7 @@ internal fun stationsOnlyStyleJson(stationsGeoJson: String, stationMinZoom: Doub
     return offlineMultiStyleJson(emptyList(), stationsGeoJson, stationMinZoom)
 }
 
-// ナビ描画の適応型フレーム間隔(ns)を算出する純粋関数（電力消費を大幅に抑制しつつ滑らかさを維持）
+// ナビ描画の適応型フレーム間隔(ns)を算出する純粋関数（走行・追従中は滑らかな60fps、完全停車時は省電力スリープ）
 internal fun resolveNavFrameIntervalNs(
     isTrainNav: Boolean,
     isStationary: Boolean,
@@ -358,8 +359,8 @@ internal fun resolveNavFrameIntervalNs(
 ): Long {
     val ms = when {
         isStationary && isCameraSettled -> if (batterySaverMode) 500L else 200L
-        isTrainNav -> if (batterySaverMode) 83L else 50L
-        else -> if (batterySaverMode) 66L else 33L
+        batterySaverMode -> if (isTrainNav) 50L else 33L
+        else -> 16L
     }
     return ms * 1_000_000L
 }
@@ -1580,14 +1581,14 @@ fun MapLibreMapView(
                         mapView.invalidate()
                     }
                 }
-                if (nextSleepMs > 16L) {
+                if (nextSleepMs > 20L) {
                     delay(nextSleepMs - 8L)
                 }
                 withFrameNanos { frameNs ->
                     val dtSec = if (lastFrameNs == 0L) {
-                        0.033
+                        0.0167
                     } else {
-                        ((frameNs - lastFrameNs) / 1_000_000_000.0).coerceIn(0.004, 0.25)
+                        ((frameNs - lastFrameNs) / 1_000_000_000.0).coerceIn(0.004, 0.08)
                     }
                     lastFrameNs = frameNs
 
@@ -1600,10 +1601,12 @@ fun MapLibreMapView(
                         ((frameNs / 1_000_000L) % 2200L).toFloat() / 2200f
                     }
 
-                    // ルート再検索などで経路参照が変わった時だけマスターポリラインを再構築（毎フレームのflatMap+O(N)走査を撤廃）
+                    // ルート再検索などで経路参照が変わった時だけマスターポリラインを再構築（毎フレーム・毎GPSのflatMap再確保を撤廃）
                     val curItin = NavigationState.itinerary
                     val curOverlayPts = currentRouteOverlay?.points
-                    if (curItin !== lastSyncedItin || curOverlayPts !== lastSyncedOverlayPts) {
+                    val itinChanged = curItin !== lastSyncedItin
+                    val overlayOnlyChanged = curItin == null && curOverlayPts !== lastSyncedOverlayPts
+                    if (itinChanged || overlayOnlyChanged) {
                         lastSyncedItin = curItin
                         lastSyncedOverlayPts = curOverlayPts
                         val latestItinPts = curItin?.legs?.flatMap { it.path }?.takeIf { it.size >= 2 }
@@ -1611,6 +1614,7 @@ fun MapLibreMapView(
                         val bestPts = latestItinPts ?: latestOverlayPts
                         if (bestPts != null && bestPts.size >= 2) {
                             navTracker.setMasterPolyline(bestPts)
+                            lastTrimmedS = -999.0
                         }
                     }
 
@@ -1635,23 +1639,23 @@ fun MapLibreMapView(
                         val dLat = navTracker.displayLat
                         val dLon = navTracker.displayLon
 
-                        // 3D斜めモード ⇄ 従来の2D真上モードの目標値を決定し滑らかに補間
+                        // 3D斜めモード ⇄ 従来の2D真上モードの目標値を決定しフレームレート非依存の指数平滑で滑らかに補間
                         val use3D = currentIs3DTiltEnabled
                         val desiredTilt = if (use3D) 45.0 else 0.0
                         val desiredBearing = if (use3D) navTracker.displayBearing else 0.0
                         val desiredForwardOffset = if (use3D && !currentIsTrainNav) 18.0 else 0.0
 
-                        val camAlpha = (dtSec * 7.5).coerceIn(0.0, 1.0)
+                        val camAlpha = (1.0 - exp(-dtSec * 8.5)).coerceIn(0.0, 1.0)
                         smoothCamTilt += (desiredTilt - smoothCamTilt) * camAlpha
                         smoothForwardOffsetM += (desiredForwardOffset - smoothForwardOffsetM) * camAlpha
                         val brgDelta = ((desiredBearing - smoothCamBearing + 540.0) % 360.0) - 180.0
                         smoothCamBearing = (smoothCamBearing + brgDelta * camAlpha + 360.0) % 360.0
 
-                        val isCameraSettled = abs(desiredTilt - smoothCamTilt) < 0.2 &&
-                            abs(brgDelta) < 0.35 &&
-                            abs(desiredForwardOffset - smoothForwardOffsetM) < 0.25
+                        val isCameraSettled = abs(desiredTilt - smoothCamTilt) < 0.12 &&
+                            abs(brgDelta) < 0.18 &&
+                            abs(desiredForwardOffset - smoothForwardOffsetM) < 0.15
 
-                        // 1. カメラに実質的な変化がある時だけ moveCamera を呼ぶ（停車時はMapLibre GLスレッドを0fpsスリープ）
+                        // 1. カメラに実質的な変化がある時だけ moveCamera を呼ぶ（サブピクセル精度でカクつきを抑止しつつ、停車時は0fpsスリープ）
                         var cameraMovedThisFrame = false
                         if (!userPannedAway) {
                             val topP = currentTopPadPx
@@ -1679,11 +1683,11 @@ fun MapLibreMapView(
                                 abs(((smoothCamBearing - lastCamBearing + 540.0) % 360.0) - 180.0)
                             }
                             val needsCamUpdate = lastCamLat.isNaN() ||
-                                abs(camLat - lastCamLat) > 1.5e-6 ||
-                                abs(camLon - lastCamLon) > 1.5e-6 ||
-                                abs(smoothCamTilt - lastCamTilt) > 0.15 ||
-                                brgChangeFromLast > 0.25 ||
-                                abs(targetZoom - lastCamZoom) > 0.01 ||
+                                abs(camLat - lastCamLat) > 1.5e-7 ||
+                                abs(camLon - lastCamLon) > 1.5e-7 ||
+                                abs(smoothCamTilt - lastCamTilt) > 0.08 ||
+                                brgChangeFromLast > 0.08 ||
+                                abs(targetZoom - lastCamZoom) > 0.005 ||
                                 topP != lastCamTopP ||
                                 botP != lastCamBotP
 
@@ -1712,8 +1716,8 @@ fun MapLibreMapView(
                             lastCamLat = Double.NaN
                         }
 
-                        // 2. パック画面座標を同期（画面座標が大きく変わっていなければ再投影スキップ可能）
-                        if (cameraMovedThisFrame || !puckState.visible || userPannedAway || navTracker.currentSpeedMps >= 0.25) {
+                        // 2. パック画面座標を同期（移動・収束中は毎フレーム正確に投影）
+                        if (cameraMovedThisFrame || !puckState.visible || userPannedAway || navTracker.isMovingOrEasing) {
                             runCatching {
                                 val screenPt = map.projection.toScreenLocation(LatLng(dLat, dLon))
                                 puckState.screenX = screenPt.x
@@ -1724,13 +1728,13 @@ fun MapLibreMapView(
                             }
                         }
 
-                        // 3. 自転車・徒歩ナビ時は青いルート線の先端も青丸の位置に合わせてトリミング（400ms/4m間引きで負荷80%減）
+                        // 3. 電車・バス・徒歩・自転車すべてで、青いルート線の先端を現在地アイコンの正確な補間座標へ同期トリミング
+                        //    （現在地が青線を通り越したり、1Hzの古いremainingPathでガクッと跳ねる現象を根本解消）
                         val nowMs = System.currentTimeMillis()
-                        val trimIntervalMs = if (saverMode) 800L else 400L
-                        val trimMinMeters = if (saverMode) 6.0 else 4.0
-                        if (!currentIsTrainNav && routeSource != null &&
-                            nowMs - lastRouteTrimMs >= trimIntervalMs &&
-                            abs(navTracker.currentAlongMeters - lastTrimmedS) >= trimMinMeters
+                        val trimIntervalMs = if (saverMode) 450L else 66L
+                        val trimMinMeters = if (saverMode) 4.0 else 0.8
+                        if (navTracker.isLockedOnPath && routeSource != null &&
+                            (lastTrimmedS < 0.0 || (nowMs - lastRouteTrimMs >= trimIntervalMs && abs(navTracker.currentAlongMeters - lastTrimmedS) >= trimMinMeters))
                         ) {
                             lastRouteTrimMs = nowMs
                             lastTrimmedS = navTracker.currentAlongMeters
@@ -1757,7 +1761,7 @@ fun MapLibreMapView(
                             }
                         }
 
-                        val isStationary = navTracker.currentSpeedMps < 0.3 && !cameraMovedThisFrame
+                        val isStationary = !navTracker.isMovingOrEasing && !cameraMovedThisFrame
                         nextSleepMs = resolveNavFrameIntervalNs(
                             isTrainNav = currentIsTrainNav,
                             isStationary = isStationary,
@@ -1825,8 +1829,9 @@ fun MapLibreMapView(
     LaunchedEffect(loadedStyle, routeOverlay, followMode, isTrainNav) {
         val style = loadedStyle ?: return@LaunchedEffect
         val source = style.getSourceAs<GeoJsonSource>("route") ?: return@LaunchedEffect
-        // 自転車・徒歩ナビ追従中は60fpsトラッカー側で先頭トリミング描画するため、非追従時または電車ナビ時のみ全体GeoJSONをセット
-        if (!followMode || isTrainNav || !navTracker.isLockedOnPath) {
+        // ナビ追従中かつポリラインロック中は、60fpsトラッカー側で現在地アイコンと完全同期した先端トリミング青線を描画するため
+        // 1Hzの古いremainingPathで青線を上書きしない（非追従時・未ロック時のみ全体GeoJSONをセット）
+        if (!followMode || !navTracker.isLockedOnPath) {
             source.setGeoJson(routeOverlay?.geoJson ?: EMPTY_ROUTE_JSON)
         }
         val map = mapState
@@ -2451,9 +2456,11 @@ private fun offsetLatLonMeters(
 }
 
 /**
- * Googleマップ同等の60fps連続速度補間（C1連続Alpha-Betaフィルタ）・ポリラインロック・先読みヘッドアップ回転を担うトラッカー
+ * Googleマップ同等の60fps連続速度補間（C1連続指数フィルタ）・ポリラインロック・先読みヘッドアップ回転を担うトラッカー
+ * - 進行方向の連続性ウィンドウ射影により、折返しや交差ルートでの飛び跳ねを防止
+ * - 過剰外挿と「目標超過時に減速できない」バグを排除し、ルートの青線を通り越して現在地が飛び出さないよう厳密制御
  */
-private class SmoothMapNavTracker {
+internal class SmoothMapNavTracker {
     var isInitialized: Boolean = false
         private set
 
@@ -2471,6 +2478,21 @@ private class SmoothMapNavTracker {
 
     val currentAlongMeters: Double
         get() = displayS
+
+    val totalLengthMeters: Double
+        get() = cumDist.lastOrNull() ?: 0.0
+
+    /** 移動中または目標座標へ滑らかに収束中のとき true（停車判定・60fps継続判定に使用） */
+    val isMovingOrEasing: Boolean
+        get() {
+            if (!isInitialized) return false
+            if (currentSpeedMps >= 0.25 || abs(smoothVelMps) >= 0.15) return true
+            return if (isLockedOnPath) {
+                abs(targetS - displayS) > 0.25
+            } else {
+                abs(targetLat - displayLat) > 1.5e-6 || abs(targetLon - displayLon) > 1.5e-6
+            }
+        }
 
     private var masterPath: List<Pair<Double, Double>> = emptyList()
     private var cumDist: DoubleArray = DoubleArray(0)
@@ -2547,9 +2569,9 @@ private class SmoothMapNavTracker {
         speedMps: Double,
         hasBearing: Boolean,
         bearingDeg: Double,
-        maxSnapMeters: Double
+        maxSnapMeters: Double,
+        nowMs: Long = System.currentTimeMillis()
     ) {
-        val nowMs = System.currentTimeMillis()
         // 座標が全く変化していない重複フレームはスキップ（1Hzの真のGPS更新だけを検出）
         if (isInitialized && abs(lat - lastFixLat) < 1e-7 && abs(lon - lastFixLon) < 1e-7) {
             return
@@ -2600,7 +2622,7 @@ private class SmoothMapNavTracker {
             else -> 0.0
         }
 
-        val proj = projectOntoMaster(lat, lon)
+        val proj = projectOntoMasterContinuous(lat, lon, maxSnapMeters)
         if (proj != null && proj.second <= maxSnapMeters) {
             val newS = proj.first
             if (!isInitialized) {
@@ -2630,7 +2652,7 @@ private class SmoothMapNavTracker {
                 }
             }
         } else {
-            // ルート外またはフリー走行時
+            // ルート外またはフリー走行時（過度な外挿を行わず目標点へ滑らかに収束させる）
             isLockedOnPath = false
             if (!isInitialized) {
                 isInitialized = true
@@ -2642,8 +2664,8 @@ private class SmoothMapNavTracker {
                 targetBearing = displayBearing
                 currentSpeedMps = effectiveFixSpeed
             } else {
-                velLatPerSec = if (effectiveFixSpeed >= 0.35) (lat - targetLat) / dtFixSec else 0.0
-                velLonPerSec = if (effectiveFixSpeed >= 0.35) (lon - targetLon) / dtFixSec else 0.0
+                velLatPerSec = 0.0
+                velLonPerSec = 0.0
                 if (movedMeters >= 1.2) {
                     targetBearing = calcBearing(targetLat, targetLon, lat, lon)
                 } else if (hasBearing) {
@@ -2661,20 +2683,26 @@ private class SmoothMapNavTracker {
     }
 
     /**
-     * 毎フレーム (60〜120fps) 呼ばれ、速度自体も連続フィルタリングしながら displayLat / displayLon / displayBearing を等速前進させる
-     * （静止時は外挿ゼロでピタッと静止し、走行中は滑らかに巡航速度を変調する）
+     * 毎フレーム (60fps) 呼ばれ、フレームレート非依存の指数平滑で displayLat / displayLon / displayBearing を滑らかに前進させる。
+     * - 目標距離を超過（diffS < 0）した際は確実に 0 m/s まで減速（大幅超過時は滑らかに戻す）し、
+     *   ルートの青線や実際の現在地を通り越して飛び出す現象を完全に防止する。
      */
-    fun stepFrame(dtSec: Double, lookAheadMeters: Double) {
+    fun stepFrame(
+        dtSec: Double,
+        lookAheadMeters: Double,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
         if (!isInitialized) return
+        val safeDt = dtSec.coerceIn(0.002, 0.10)
         val elapsedSinceFixSec = if (lastFixTimeMs > 0L) {
-            ((System.currentTimeMillis() - lastFixTimeMs).coerceAtLeast(0L)) / 1000.0
+            ((nowMs - lastFixTimeMs).coerceAtLeast(0L)) / 1000.0
         } else {
             0.0
         }
 
-        // 2.2秒以上新しいGPS測位が来ない場合（信号待ち停止など）は徐々に減速
-        val decayFactor = if (elapsedSinceFixSec > 2.2) {
-            (1.0 - (elapsedSinceFixSec - 2.2) * 0.45).coerceIn(0.0, 1.0)
+        // 1.8秒以上新しいGPS測位が来ない場合（停車・信号待ちなど）は滑らかに減速して飛び出しを防止
+        val decayFactor = if (elapsedSinceFixSec > 1.8) {
+            (1.0 - (elapsedSinceFixSec - 1.8) * 0.65).coerceIn(0.0, 1.0)
         } else {
             1.0
         }
@@ -2682,26 +2710,42 @@ private class SmoothMapNavTracker {
 
         if (isLockedOnPath && masterPath.size >= 2 && cumDist.isNotEmpty()) {
             val totalLen = cumDist.last()
-            val deadReckonSec = if (activeCruiseSpeed < 0.35) 0.0 else elapsedSinceFixSec.coerceIn(0.0, 1.25)
-            val predictedTargetS = (targetS + activeCruiseSpeed * deadReckonSec * 0.88).coerceIn(0.0, totalLen)
+            // 1Hz GPSフレーム間を滑らかに繋ぐ控えめな先読み（最大0.50秒・実測速度の75%まで・終端厳密クランプ）
+            val deadReckonSec = if (activeCruiseSpeed < 0.35) 0.0 else elapsedSinceFixSec.coerceIn(0.0, 0.50)
+            val predictedTargetS = (targetS + activeCruiseSpeed * deadReckonSec * 0.75).coerceIn(0.0, totalLen)
             val diffS = predictedTargetS - displayS
 
-            if (activeCruiseSpeed < 0.2 && abs(diffS) < 0.6) {
+            if (activeCruiseSpeed < 0.2 && abs(diffS) < 0.35) {
                 displayS = predictedTargetS
                 smoothVelMps = 0.0
             } else if (abs(diffS) > 350.0) {
                 displayS = predictedTargetS
                 smoothVelMps = activeCruiseSpeed
             } else {
-                val desiredVel = if (diffS >= 0.0) {
-                    activeCruiseSpeed + (diffS * 1.55).coerceAtMost(activeCruiseSpeed * 0.80 + 3.0)
-                } else {
-                    maxOf(activeCruiseSpeed * 0.55, activeCruiseSpeed + diffS * 0.85)
-                }.coerceIn(0.0, 55.0)
+                val desiredVel = when {
+                    diffS >= 0.0 -> {
+                        val maxCatchUp = maxOf(activeCruiseSpeed * 1.45 + 3.0, 8.0)
+                        (activeCruiseSpeed + diffS * 1.85).coerceIn(0.0, minOf(maxCatchUp, 55.0))
+                    }
+                    diffS > -18.0 -> {
+                        // 目標より少しでも先に出てしまった場合は確実に減速・停止して追い越さない
+                        (activeCruiseSpeed + diffS * 1.75).coerceIn(0.0, activeCruiseSpeed)
+                    }
+                    else -> {
+                        // GPS補正等で大きく先行している場合は滑らかに正しい位置へ戻す
+                        (diffS * 2.5).coerceIn(-25.0, 0.0)
+                    }
+                }
 
-                val velAlpha = (dtSec * 6.0).coerceIn(0.0, 1.0)
+                val velAlpha = (1.0 - exp(-safeDt * 8.5)).coerceIn(0.0, 1.0)
                 smoothVelMps += (desiredVel - smoothVelMps) * velAlpha
-                displayS = (displayS + smoothVelMps * dtSec).coerceIn(0.0, totalLen)
+                val nextS = (displayS + smoothVelMps * safeDt).coerceIn(0.0, totalLen)
+                // 目標を超過して前へ突き抜けないようハードガード
+                displayS = if (diffS >= 0.0 && nextS > predictedTargetS) {
+                    predictedTargetS
+                } else {
+                    nextS
+                }
             }
 
             val sample = sampleMasterAt(displayS, lookAheadMeters)
@@ -2709,41 +2753,122 @@ private class SmoothMapNavTracker {
             displayLon = sample.second
             targetBearing = sample.third
         } else {
-            // フリー走行時のC1連続速度補間（静止時は外挿せず目標点へ収束して停止）
-            val deadReckonSec = if (activeCruiseSpeed < 0.35) 0.0 else elapsedSinceFixSec.coerceIn(0.0, 1.2)
-            val predLat = targetLat + velLatPerSec * deadReckonSec * 0.85 * decayFactor
-            val predLon = targetLon + velLonPerSec * deadReckonSec * 0.85 * decayFactor
-            val desiredVelLat = velLatPerSec * decayFactor + (predLat - displayLat) * 2.2
-            val desiredVelLon = velLonPerSec * decayFactor + (predLon - displayLon) * 2.2
-            val velAlpha = (dtSec * 6.0).coerceIn(0.0, 1.0)
-            smoothFreeVelLat += (desiredVelLat - smoothFreeVelLat) * velAlpha
-            smoothFreeVelLon += (desiredVelLon - smoothFreeVelLon) * velAlpha
-            displayLat += smoothFreeVelLat * dtSec
-            displayLon += smoothFreeVelLon * dtSec
+            // フリー走行時は外挿オーバーシュートを行わず、指数平滑で目標GPS点へ滑らかに収束
+            val posAlpha = (1.0 - exp(-safeDt * 7.5)).coerceIn(0.0, 1.0)
+            displayLat += (targetLat - displayLat) * posAlpha
+            displayLon += (targetLon - displayLon) * posAlpha
+            smoothFreeVelLat = 0.0
+            smoothFreeVelLon = 0.0
         }
 
-        // 方位角（Bearing）の滑らかな最短回転補間（最大角速度 90度/秒 で急スピンを防止）
+        // 方位角（Bearing）のフレームレート非依存・滑らかな最短回転補間（最大角速度 110度/秒）
         val rawDiff = ((targetBearing - displayBearing + 540.0) % 360.0) - 180.0
-        val maxStepDeg = 90.0 * dtSec
-        val dampedDiff = (rawDiff * (dtSec * 5.0).coerceIn(0.0, 1.0)).coerceIn(-maxStepDeg, maxStepDeg)
+        val maxStepDeg = 110.0 * safeDt
+        val brgAlpha = (1.0 - exp(-safeDt * 7.0)).coerceIn(0.0, 1.0)
+        val dampedDiff = (rawDiff * brgAlpha).coerceIn(-maxStepDeg, maxStepDeg)
         displayBearing = (displayBearing + dampedDiff + 360.0) % 360.0
     }
 
     /**
-     * 現在補間中の青丸座標 (displayLat, displayLon) から終点までの残りルートGeoJSONを生成
+     * 現在補間中のアイコン座標 (displayLat, displayLon) から終点までの残りルートGeoJSONを生成。
+     * - 900頂点超の鉄道・長距離バス路線でも確実に動作（近傍140頂点は100%無間引きで高精度、遠方のみ適度なストライドで軽量化）
+     * - 常に (displayLat, displayLon) を先頭頂点とするため、アイコンが青線を通り越したりズレることが構造上発生しない
      */
     fun buildTrimmedWalkRouteGeoJson(): String? {
-        if (!isLockedOnPath || masterPath.size < 2 || masterPath.size > 900) return null
+        if (!isLockedOnPath || masterPath.size < 2 || cumDist.isEmpty()) return null
+        val totalLen = cumDist.last()
+        if (displayS >= totalLen - 1.5) {
+            return EMPTY_ROUTE_JSON
+        }
         val startIdx = (currentSegIdx + 1).coerceIn(1, masterPath.lastIndex)
-        val sb = StringBuilder(masterPath.size * 28 + 160)
+        val remainingCount = masterPath.lastIndex - startIdx + 1
+        val nearExactCount = 140
+        val tailCount = (remainingCount - nearExactCount).coerceAtLeast(0)
+        val tailStride = if (tailCount > 800) ((tailCount + 799) / 800).coerceAtLeast(2) else 1
+
+        val estVertices = minOf(remainingCount, nearExactCount + 805) + 2
+        val sb = StringBuilder(estVertices * 28 + 160)
         sb.append("{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"properties\":{\"walk\":true,\"color\":\"#1a73e8\"},\"geometry\":{\"type\":\"LineString\",\"coordinates\":[")
         sb.append('[').append(displayLon).append(',').append(displayLat).append(']')
-        for (k in startIdx..masterPath.lastIndex) {
+
+        val nearEnd = minOf(masterPath.lastIndex, startIdx + nearExactCount - 1)
+        for (k in startIdx..nearEnd) {
             val pt = masterPath[k]
             sb.append(",[").append(pt.second).append(',').append(pt.first).append(']')
         }
+        if (nearEnd < masterPath.lastIndex) {
+            var k = nearEnd + tailStride
+            while (k < masterPath.lastIndex) {
+                val pt = masterPath[k]
+                sb.append(",[").append(pt.second).append(',').append(pt.first).append(']')
+                k += tailStride
+            }
+            val lastPt = masterPath.last()
+            sb.append(",[").append(lastPt.second).append(',').append(lastPt.first).append(']')
+        }
         sb.append("]}}]}")
         return sb.toString()
+    }
+
+    /**
+     * 走行中の連続性を保つ局所ウィンドウ射影（ループ・折返し・交差ルートでの誤ジャンプを防止）。
+     * 現在位置の前後ウィンドウ内に十分な一致がなければ全体探索へフォールバックする。
+     */
+    private fun projectOntoMasterContinuous(
+        lat: Double,
+        lon: Double,
+        maxSnapMeters: Double
+    ): Pair<Double, Double>? {
+        if (masterPath.size < 2 || cumDist.isEmpty()) return null
+        if (isInitialized && isLockedOnPath) {
+            val backWindow = 80.0
+            val forwardWindow = maxOf(240.0, currentSpeedMps * 8.5)
+            val minS = (displayS - backWindow).coerceAtLeast(0.0)
+            val maxS = displayS + forwardWindow
+            val local = projectOntoMasterRange(lat, lon, minS, maxS)
+            if (local != null && local.second <= minOf(maxSnapMeters * 0.75, maxOf(45.0, maxSnapMeters * 0.5))) {
+                return local
+            }
+            val global = projectOntoMaster(lat, lon) ?: return local
+            if (local != null && local.second <= maxSnapMeters && local.second <= global.second + 18.0) {
+                return local
+            }
+            return global
+        }
+        return projectOntoMaster(lat, lon)
+    }
+
+    private fun projectOntoMasterRange(
+        lat: Double,
+        lon: Double,
+        minS: Double,
+        maxS: Double
+    ): Pair<Double, Double>? {
+        if (masterPath.size < 2 || cumDist.isEmpty()) return null
+        val cosLat = cos(Math.toRadians(lat))
+        var bestPerp = Double.MAX_VALUE
+        var bestAlong = 0.0
+        var found = false
+
+        for (i in 0 until masterPath.size - 1) {
+            if (cumDist[i + 1] < minS) continue
+            if (cumDist[i] > maxS) break
+            val (lat1, lon1) = masterPath[i]
+            val (lat2, lon2) = masterPath[i + 1]
+            val bx = (lon2 - lon1) * cosLat * 111320.0
+            val by = (lat2 - lat1) * 110540.0
+            val px = (lon - lon1) * cosLat * 111320.0
+            val py = (lat - lat1) * 110540.0
+            val lenSq = bx * bx + by * by
+            val t = if (lenSq > 1e-4) ((px * bx + py * by) / lenSq).coerceIn(0.0, 1.0) else 0.0
+            val perp = hypot(px - t * bx, py - t * by)
+            if (perp < bestPerp) {
+                bestPerp = perp
+                bestAlong = cumDist[i] + t * (cumDist[i + 1] - cumDist[i])
+                found = true
+            }
+        }
+        return if (found) Pair(bestAlong, bestPerp) else null
     }
 
     private fun projectOntoMaster(lat: Double, lon: Double): Pair<Double, Double>? {

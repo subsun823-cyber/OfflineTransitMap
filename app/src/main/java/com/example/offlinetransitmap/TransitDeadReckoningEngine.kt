@@ -20,7 +20,7 @@ import kotlin.math.sin
 object TransitDeadReckoningEngine {
 
     private const val TAG = "TransitDeadReckoning"
-    private const val GPS_LOST_THRESHOLD_MS = 2500L // このミリ秒以上GPS更新が途絶えたら自律航法へ移行
+    private const val GPS_LOST_THRESHOLD_MS = 4500L // 1秒〜3秒の通常GPS測位間隔で誤発動しないよう、4.5秒以上途絶時のみ自律航法へ移行
     private const val DEFAULT_CRUISE_SPEED_MPS = 21.0f // 巡航速度 (約75.6 km/h)
     private const val MIN_CRUISE_SPEED_MPS = 15.0f   // 最低巡航速度 (54 km/h)
     private const val MAX_CRUISE_SPEED_MPS = 26.5f   // 最高巡航速度 (約95 km/h)
