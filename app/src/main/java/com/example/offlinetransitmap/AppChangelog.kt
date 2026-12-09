@@ -24,6 +24,20 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-09-jr-central-service-status-feed",
+            date = "2026/12/09",
+            category = ChangeCategory.FEATURE,
+            title = "JR東海（在来線全線・東海道新幹線）の公式リアルタイム運行情報取得に対応",
+            summary = "①JR東海公式サイト（traininfo.jr-central.co.jp）の軽量公開JSON（在来線 unkou.json＋東海道新幹線 service_status.json / ti01_ja.json・認証不要・約6KB）をETag/304キャッシュ付きで取得・解析する JrCentralRealtimeManager を新設しました。②運行情報ボードへ「JR東海」タブ・東海道本線（熱海〜豊橋／豊橋〜米原）・御殿場線・身延線・飯田線・中央本線（名古屋〜塩尻）・東海道新幹線等の全線ステータスと地図フォーカス座標を統合し、手動更新・バックグラウンド定期更新の双方に対応しました。③車内LCDモニター（315系風LCD含む）の運行情報画面にもJR東海の遅延・運転見合わせを連携し、JR東海乗車時は対象路線を最優先表示するようにしました。",
+            modifiedFiles = listOf(
+                "JrCentralRealtimeManager.kt",
+                "ServiceStatusBoard.kt",
+                "MainActivity.kt",
+                "TrainLcdMonitor.kt",
+                "JrCentralRealtimeManagerTest.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-09-nav-map-smooth-60fps-and-no-route-overshoot",
             date = "2026/12/09",
             category = ChangeCategory.FIX,

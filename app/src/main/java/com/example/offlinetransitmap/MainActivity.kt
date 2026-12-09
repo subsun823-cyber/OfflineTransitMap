@@ -509,6 +509,7 @@ fun MapScreen(
                 runCatching {
                     MultiBusRealtimeManager.ensureInitialized(context)
                     JrEastRealtimeManager.ensureInitialized(context)
+                    JrCentralRealtimeManager.ensureInitialized(context)
                     OdptPrivateRailRealtimeManager.ensureInitialized(context)
                     // オフラインでない場合のみリアルタイムフィードを並列取得（128kbps時は軽量一括運行情報＋表示エリア優先で高速化）
                     if (!NetworkStatusHelper.isOffline(context)) {
@@ -548,6 +549,11 @@ fun MapScreen(
                                     )
                                 }
                             }
+                            val jrcJob = async {
+                                runCatching {
+                                    JrCentralRealtimeManager.fetchLiveFeeds(context = context)
+                                }
+                            }
                             val privJob = async {
                                 runCatching {
                                     OdptPrivateRailRealtimeManager.fetchLiveOdptFeeds(
@@ -561,6 +567,7 @@ fun MapScreen(
                             }
                             busJob.await()
                             jrJob.await()
+                            jrcJob.await()
                             privJob.await()
                         }
                     }
@@ -1658,7 +1665,8 @@ fun MapScreen(
                         privateStatuses = OdptPrivateRailRealtimeManager.getServiceStatusSnapshot(now),
                         busActiveCount = NishiTokyoBusRealtimeManager.activeFeedEntityCount(),
                         busDelayedCount = 0,
-                        now = now
+                        now = now,
+                        jrCentralStatuses = JrCentralRealtimeManager.getServiceStatusSnapshot(now)
                     )
                     when {
                         snap.suspendedCount > 0 -> "🔴 見合わせ ${snap.suspendedCount}"

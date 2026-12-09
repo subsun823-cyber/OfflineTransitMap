@@ -1773,7 +1773,8 @@ fun TrainLcdMonitorCard(
                     nextTransferLineName = nextTransitLeg?.lineName,
                     nextTransferLineColor = nextLegColor,
                     nextStationTransferLines = targetStop.transferLines,
-                    now = now
+                    now = now,
+                    jrCentralStatuses = JrCentralRealtimeManager.getServiceStatusSnapshot(now)
                 )
             }
             val serviceInfoPageCount = if (serviceInfoSnapshot.hasDisruption) {
@@ -2419,10 +2420,12 @@ internal fun buildLcdServiceInfoSnapshot(
     nextTransferLineName: String?,
     nextTransferLineColor: Color?,
     nextStationTransferLines: List<TrainTransferBadgeInfo>,
-    now: LocalDateTime
+    now: LocalDateTime,
+    jrCentralStatuses: List<JrCentralRealtimeManager.JrCentralLineStatus> = emptyList()
 ): LcdServiceInfoSnapshot {
-    val hasLive = jrStatuses.isNotEmpty() || privateStatuses.isNotEmpty()
+    val hasLive = jrStatuses.isNotEmpty() || jrCentralStatuses.isNotEmpty() || privateStatuses.isNotEmpty()
     val hhmm = String.format("%02d:%02d", now.hour, now.minute)
+    val isCurrentJrCentral = isJrCentral315LcdSection(currentLineName, "")
 
     val allLiveItems = ArrayList<LcdServiceStatusItem>()
     val seenKeys = HashSet<String>()
@@ -2444,6 +2447,42 @@ internal fun buildLcdServiceInfoSnapshot(
         }
         nextStationTransferLines.firstOrNull { isLineMatchForLcd(lineJa, it.nameJp) }?.let { return it.color }
         return resolveTrainLineTheme(lineJa, operatorHint, 0L).lineColor
+    }
+
+    for (jrc in jrCentralStatuses) {
+        val important = isImportantLine(jrc.lineNameJa) ||
+            (isCurrentJrCentral && jrc.lineId == "tokaido_shizuoka" && currentLineName.contains("東海道"))
+        if (!important && !isCurrentJrCentral && !JrCentralRealtimeManager.isJrCentralLineRelevantToKantoShizuoka(jrc.lineId, jrc.lineNameJa)) {
+            continue
+        }
+        val normKey = normalizeServiceLineMatchKey(jrc.lineNameJa)
+        if (normKey.isEmpty() || !seenKeys.add("jrc:${jrc.lineId}:$normKey")) continue
+        val labelEn = when (jrc.statusKind) {
+            "suspend" -> "Suspended"
+            "delay" -> "Delayed"
+            "info" -> "Notice"
+            else -> "On Time"
+        }
+        val labelJp = jrc.statusLabel.ifBlank {
+            when (jrc.statusKind) {
+                "suspend" -> "運転見合わせ"
+                "delay" -> "遅延"
+                "info" -> "お知らせ"
+                else -> "平常運転"
+            }
+        }
+        val jrcColor = if (jrc.lineColorHex != 0L) Color(jrc.lineColorHex) else resolveColor(jrc.lineNameJa, "JR東海")
+        allLiveItems.add(
+            LcdServiceStatusItem(
+                lineName = jrc.lineNameJa,
+                lineColor = jrcColor,
+                statusKind = jrc.statusKind,
+                statusLabelJp = labelJp,
+                statusLabelEn = labelEn,
+                detailText = jrc.noteText.trim(),
+                isCurrentOrTransferLine = important
+            )
+        )
     }
 
     for (jr in jrStatuses) {

@@ -76,6 +76,7 @@ internal enum class MetroServiceCategory(val label: String) {
     ALL("すべて"),
     DISRUPTED("遅延・見合わせ"),
     JR_EAST("JR東日本"),
+    JR_CENTRAL("JR東海"),
     PRIVATE_SUBWAY("私鉄・地下鉄"),
     BUS("バス")
 }
@@ -112,6 +113,17 @@ internal data class MetroServiceBoardSnapshot(
  */
 internal fun resolveLineFocusCoordinate(lineName: String): Pair<Pair<Double, Double>, String> {
     return when {
+        lineName.contains("東海道新幹線") -> (34.9717 to 138.3891) to "静岡駅"
+        lineName.contains("東海道本線（熱海") || lineName.contains("東海道線(熱海") -> (34.9717 to 138.3891) to "静岡駅"
+        lineName.contains("東海道本線（豊橋") || lineName.contains("東海道線(豊橋") -> (35.1709 to 136.8815) to "名古屋駅"
+        lineName.contains("御殿場") || lineName.contains("ふじさん") -> (35.3005 to 138.9344) to "御殿場駅"
+        lineName.contains("身延") || lineName.contains("ふじかわ") -> (35.2206 to 138.6152) to "富士宮駅"
+        lineName.contains("飯田線") || lineName.contains("伊那路") -> (34.7630 to 137.3819) to "豊橋駅"
+        lineName.contains("ホームライナー") -> (34.9717 to 138.3891) to "静岡駅"
+        lineName.contains("中央本線（名古屋") || lineName.contains("しなの") -> (35.1709 to 136.8815) to "名古屋駅"
+        lineName.contains("関西本線") || lineName.contains("武豊") || lineName.contains("高山本線") ||
+            lineName.contains("太多") || lineName.contains("紀勢") || lineName.contains("参宮") || lineName.contains("名松") ->
+            (35.1709 to 136.8815) to "名古屋駅"
         lineName.contains("山手") -> (35.6896 to 139.7006) to "新宿駅"
         lineName.contains("中央線") || lineName.contains("中央・総武") || lineName.contains("中央本線") -> (35.6980 to 139.4138) to "立川駅"
         lineName.contains("青梅") || lineName.contains("五日市") -> (35.7294 to 139.3435) to "拝島駅"
@@ -152,8 +164,8 @@ internal fun resolveLineFocusCoordinate(lineName: String): Pair<Pair<Double, Dou
 }
 
 /**
- * JR東日本・私鉄/地下鉄・西東京バスのリアルタイム運行情報を集約し、
- * 米坂線などの長期被災・遠方ローカル線を除外した首都圏ボード用スナップショットを構築する。
+ * JR東日本・JR東海・私鉄/地下鉄・路線バスのリアルタイム運行情報を集約し、
+ * 長期被災・遠方ローカル線を除外した運行情報ボード用スナップショットを構築する。
  */
 internal fun buildMetroServiceStatusBoard(
     jrStatuses: List<JrEastRealtimeManager.PublicLineStatus>,
@@ -161,9 +173,14 @@ internal fun buildMetroServiceStatusBoard(
     busActiveCount: Int = 0,
     busDelayedCount: Int = 0,
     now: LocalDateTime = LocalDateTime.now(),
-    busSummaries: List<MultiBusRealtimeManager.BusOperatorStatusSummary> = emptyList()
+    busSummaries: List<MultiBusRealtimeManager.BusOperatorStatusSummary> = emptyList(),
+    jrCentralStatuses: List<JrCentralRealtimeManager.JrCentralLineStatus> = emptyList()
 ): MetroServiceBoardSnapshot {
-    val hasLive = jrStatuses.isNotEmpty() || privateStatuses.isNotEmpty() || busActiveCount > 0 || busSummaries.any { it.activeCount > 0 }
+    val hasLive = jrStatuses.isNotEmpty() ||
+        jrCentralStatuses.isNotEmpty() ||
+        privateStatuses.isNotEmpty() ||
+        busActiveCount > 0 ||
+        busSummaries.any { it.activeCount > 0 }
     val hhmm = String.format("%02d:%02d", now.hour, now.minute)
     val items = ArrayList<MetroServiceLineItem>()
     val seen = HashSet<String>()
@@ -197,6 +214,41 @@ internal fun buildMetroServiceStatusBoard(
                 statusKind = jr.statusKind,
                 statusLabel = labelJp,
                 detailText = jr.noteText.trim(),
+                focusLatLon = coord,
+                focusStationName = focusName
+            )
+        )
+    }
+
+    // 1.5 JR東海（在来線＋東海道新幹線・公式JSON運行情報）
+    for (jrc in jrCentralStatuses) {
+        val labelJp = jrc.statusLabel.ifBlank {
+            when (jrc.statusKind) {
+                "suspend" -> "運転見合わせ"
+                "delay" -> "遅延"
+                "info" -> "お知らせ"
+                else -> "平常運転"
+            }
+        }
+        if (isExcludedFromLcdServiceInfo(jrc.lineNameJa, labelJp, jrc.noteText, isCurrentOrTransferLine = true)) {
+            continue
+        }
+        val key = "jrc:${jrc.lineId}"
+        if (!seen.add(key)) continue
+        val color = if (jrc.lineColorHex != 0L) Color(jrc.lineColorHex) else Color(0xFFF5761A)
+        val (coord, focusName) = resolveLineFocusCoordinate(jrc.lineNameJa)
+        items.add(
+            MetroServiceLineItem(
+                id = key,
+                operatorName = "JR東海",
+                lineName = jrc.lineNameJa,
+                lineColor = color,
+                linePrefix = jrc.linePrefix,
+                isCircleBadge = false,
+                category = MetroServiceCategory.JR_CENTRAL,
+                statusKind = jrc.statusKind,
+                statusLabel = labelJp,
+                detailText = jrc.noteText.trim(),
                 focusLatLon = coord,
                 focusStationName = focusName
             )
@@ -348,7 +400,8 @@ internal fun MetroServiceStatusBoardDialog(
             busActiveCount = NishiTokyoBusRealtimeManager.activeFeedEntityCount(),
             busDelayedCount = 0,
             now = now,
-            busSummaries = MultiBusRealtimeManager.getOperatorStatusSummaries()
+            busSummaries = MultiBusRealtimeManager.getOperatorStatusSummaries(),
+            jrCentralStatuses = JrCentralRealtimeManager.getServiceStatusSnapshot(now)
         )
     }
 
@@ -360,6 +413,14 @@ internal fun MetroServiceStatusBoardDialog(
                         context = context,
                         apiKey = challengeApiKey,
                         standardApiKey = standardApiKey,
+                        forceRefresh = true
+                    )
+                }
+            }
+            val jrcJob = async {
+                runCatching {
+                    JrCentralRealtimeManager.fetchLiveFeeds(
+                        context = context,
                         forceRefresh = true
                     )
                 }
@@ -387,6 +448,7 @@ internal fun MetroServiceStatusBoardDialog(
                 }
             }
             jrJob.await()
+            jrcJob.await()
             privJob.await()
             busJob.await()
         }
@@ -475,7 +537,7 @@ internal fun MetroServiceStatusBoardDialog(
                             }
                         }
                         Text(
-                            text = "JR東日本・私鉄・地下鉄・バス（${snapshot.updatedTimeLabel}）",
+                            text = "JR東日本・JR東海・私鉄・地下鉄・バス（${snapshot.updatedTimeLabel}）",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
