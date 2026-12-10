@@ -24,6 +24,17 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-10-fix-false-departed-status-before-selected-stop",
+            date = "2026/12/10",
+            category = ChangeCategory.FIX,
+            title = "未発車の経由駅・バス停が開いた駅より手前という理由だけで「出発済み」になる不具合を修正",
+            summary = "便詳細タイムライン（前の経由地を表示）で、開いた駅・バス停より手前の停車地（stop.seq < departure.seq）を一律で「定刻に出発済み」と表示していた不具合を修正しました。リアルタイム在線位置（vehicleSeq）がある場合は通過済み停車地のみ、ない場合は現在時刻と予定時刻（遅延反映済み）の比較で実際に発車・到着を過ぎた停車地のみ「出発済み／到着済み」とするよう改めました。",
+            modifiedFiles = listOf(
+                "DepartureSheet.kt",
+                "TripStopDepartureStatusTest.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-10-dokotrain-realtime-position-suburban-jr",
             date = "2026/12/10",
             category = ChangeCategory.FEATURE,

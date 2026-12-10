@@ -328,6 +328,7 @@ private data class StopRowUi(
     val statusLine: String,
     val isBoarding: Boolean,
     val isBefore: Boolean,
+    val hasDeparted: Boolean,
     val isOriginStop: Boolean,
     val isTerminal: Boolean,
     val isFirstShown: Boolean,
@@ -339,6 +340,49 @@ private data class StopRowUi(
     val showChangedTime: Boolean,
     val cleanVehicleStatus: String
 )
+
+/**
+ * 便詳細タイムラインの各停車駅・バス停が「実際に出発（通過）済みか」を判定する純粋関数。
+ *
+ * 開いた駅／バス停より手前か（`stop.seq < departure.seq`）だけで出発済みと決めつけず、
+ * 1) リアルタイム在線位置（`vehicleSeq`）がある場合は `stop.seq < vehicleSeq`、
+ * 2) 在線位置がない場合は現在時刻 `now`（分単位）と予定時刻 `stop.time`（遅延反映済み）を比較する。
+ */
+internal fun isTripStopDeparted(
+    stop: TripStop,
+    now: LocalDateTime,
+    vehicleSeq: Int?
+): Boolean {
+    if (vehicleSeq != null && vehicleSeq > 0) {
+        return stop.seq < vehicleSeq
+    }
+    return stop.time.truncatedTo(ChronoUnit.MINUTES).isBefore(now.truncatedTo(ChronoUnit.MINUTES))
+}
+
+internal fun formatTripStopBaseStatus(
+    stop: TripStop,
+    now: LocalDateTime,
+    vehicleSeq: Int?,
+    isTerminal: Boolean
+): String {
+    val departed = isTripStopDeparted(stop, now, vehicleSeq)
+    return when {
+        departed && stop.isRealtime && stop.delayMinutes >= 1 ->
+            if (isTerminal) "約${stop.delayMinutes}分遅れで到着" else "約${stop.delayMinutes}分遅れで出発"
+        departed && stop.isRealtime && stop.delayMinutes <= -1 ->
+            if (isTerminal) "約${kotlin.math.abs(stop.delayMinutes)}分早着" else "約${kotlin.math.abs(stop.delayMinutes)}分早発で出発"
+        departed ->
+            if (isTerminal) "定刻に到着済み" else "定刻に出発済み"
+        stop.isRealtime && stop.delayMinutes >= 1 ->
+            "約${stop.delayMinutes}分遅れ"
+        stop.isRealtime && stop.delayMinutes <= -1 ->
+            "約${kotlin.math.abs(stop.delayMinutes)}分早発"
+        isTerminal ->
+            "定刻到着予定"
+        else ->
+            "定刻出発予定"
+    }
+}
 
 @Immutable
 internal data class FullDayMinuteCell(
@@ -1975,6 +2019,7 @@ fun DepartureSheet(
                                     departure = detail,
                                     stationName = stationName,
                                     stops = tripStops ?: emptyList(),
+                                    now = now,
                                     siblingDepartures = siblingDepartures,
                                     headerTierBg = headerTierBg,
                                     closeBtnBg = closeBtnBg,
@@ -2497,6 +2542,7 @@ private fun ColumnScope.TripDetailContent(
     departure: Departure,
     stationName: String,
     stops: List<TripStop>,
+    now: LocalDateTime,
     siblingDepartures: List<Departure>,
     headerTierBg: Color,
     closeBtnBg: Color,
@@ -2523,15 +2569,17 @@ private fun ColumnScope.TripDetailContent(
             onRequestTwoLayerHalf()
         }
     }
-    val stopRowUis = remember(stops, showPrevious, boardIndex, departure) {
+    val stopRowUis = remember(stops, showPrevious, boardIndex, departure, now) {
         val shown = if (showPrevious) stops else stops.drop(boardIndex)
         val firstStop = stops.firstOrNull()
         val lastStop = stops.lastOrNull()
+        val vehicleSeq = stops.firstOrNull { it.isVehicleHere }?.seq
         shown.mapIndexed { idx, stop ->
             val schedText = stop.scheduledTime?.let { formatTime(it) }
             val dispText = formatTime(stop.time)
             val isTerminal = stop == lastStop && stops.size >= 2
             val isBefore = stop.seq < departure.seq
+            val hasDeparted = isTripStopDeparted(stop, now, vehicleSeq)
             val displayStName = if (!departure.isBus && !stop.name.endsWith("駅")) "${stop.name}駅" else stop.name
             val resolvedPlatform = stop.platform.ifBlank {
                 if (departure.isBus) "" else PlatformAndCarResolver.resolvePlatform(
@@ -2548,13 +2596,12 @@ private fun ColumnScope.TripDetailContent(
                     toName = lastStop?.name.orEmpty()
                 )
             }
-            val baseStatus = when {
-                stop.isRealtime && stop.delayMinutes >= 1 -> "約${stop.delayMinutes}分遅れ"
-                stop.isRealtime && stop.delayMinutes <= -1 -> "約${kotlin.math.abs(stop.delayMinutes)}分早発"
-                isBefore -> "定刻に出発済み"
-                isTerminal -> "定刻到着予定"
-                else -> "定刻出発予定"
-            }
+            val baseStatus = formatTripStopBaseStatus(
+                stop = stop,
+                now = now,
+                vehicleSeq = vehicleSeq,
+                isTerminal = isTerminal
+            )
             val statusLine = if (resolvedPlatform.isNotBlank()) {
                 "$baseStatus · $resolvedPlatform"
             } else {
@@ -2567,6 +2614,7 @@ private fun ColumnScope.TripDetailContent(
                 statusLine = statusLine,
                 isBoarding = stop.seq == departure.seq,
                 isBefore = isBefore,
+                hasDeparted = hasDeparted,
                 isOriginStop = stop == firstStop && (stop.seq != departure.seq || departure.isOrigin),
                 isTerminal = isTerminal,
                 isFirstShown = idx == 0,
@@ -3186,6 +3234,8 @@ private fun StopRow(
                     fontSize = 13.5.sp,
                     lineHeight = 18.sp,
                     color = when {
+                        ui.hasDeparted && stop.isRealtime && stop.delayMinutes >= 1 -> gmRed.copy(alpha = 0.78f)
+                        ui.hasDeparted -> MaterialTheme.colorScheme.onSurfaceVariant
                         stop.isRealtime && stop.delayMinutes >= 1 -> gmRed
                         stop.isRealtime -> gmGreen
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
