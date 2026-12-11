@@ -101,6 +101,64 @@ class PowerOptimizationPolicyTest {
     }
 
     @Test
+    fun smoothMapNavTracker_glidesContinuouslyAt84KmhWithoutMidSecondFreeze() {
+        val tracker = SmoothMapNavTracker()
+        // 高尾〜西八王子相当の直線軌道（約11km）
+        val railPath = (0..1000).map { i -> Pair(35.6400 + i * 0.0001, 139.2900) }
+        tracker.setMasterPolyline(railPath)
+
+        val cruiseMps = 23.33 // 84 km/h
+        val degPerMeterLat = 1.0 / 110_540.0
+        var tMs = 5_000_000L
+        var trueMeters = 100.0
+
+        // 初回シード
+        tracker.onLocationFix(
+            lat = 35.6400 + trueMeters * degPerMeterLat,
+            lon = 139.2900,
+            hasSpeed = true,
+            speedMps = cruiseMps,
+            hasBearing = true,
+            bearingDeg = 0.0,
+            maxSnapMeters = 800.0,
+            nowMs = tMs
+        )
+
+        // 6秒間（1Hz GPS更新＋±2.5mの車内ジッター＋60fps描画）をシミュレート
+        val jitterMeters = doubleArrayOf(0.0, 2.2, -2.5, 1.8, -1.6, 2.0)
+        var minFrameSpeedMps = Double.MAX_VALUE
+        var maxFrameSpeedMps = 0.0
+        for (sec in 0 until 6) {
+            repeat(60) {
+                val prevS = tracker.currentAlongMeters
+                tMs += 16L
+                tracker.stepFrame(0.016, lookAheadMeters = 70.0, nowMs = tMs)
+                val stepVel = (tracker.currentAlongMeters - prevS) / 0.016
+                if (sec >= 1) {
+                    if (stepVel < minFrameSpeedMps) minFrameSpeedMps = stepVel
+                    if (stepVel > maxFrameSpeedMps) maxFrameSpeedMps = stepVel
+                }
+            }
+            trueMeters += cruiseMps * 0.96
+            val noisyS = trueMeters + jitterMeters[sec]
+            tracker.onLocationFix(
+                lat = 35.6400 + noisyS * degPerMeterLat,
+                lon = 139.2900,
+                hasSpeed = true,
+                speedMps = cruiseMps,
+                hasBearing = true,
+                bearingDeg = 0.0,
+                maxSnapMeters = 800.0,
+                nowMs = tMs
+            )
+        }
+
+        // 旧バグ（0.50秒壁による0 m/sフリーズ＆40+ m/s急発進）が再発せず、全フレーム滑らかに等速追従すること
+        assertTrue("フレーム速度が途中で急減速・停止しないこと: min=$minFrameSpeedMps", minFrameSpeedMps >= 17.5)
+        assertTrue("フレーム速度が急発進スパイクしないこと: max=$maxFrameSpeedMps", maxFrameSpeedMps <= 30.0)
+    }
+
+    @Test
     fun odptPollIntervalConservesModemAndMobileData() {
         assertEquals(60_000L, LowBandwidthHttpHelper.computeRecommendedPollIntervalMs(isLowBandwidth = false))
         assertEquals(120_000L, LowBandwidthHttpHelper.computeRecommendedPollIntervalMs(isLowBandwidth = false, batterySaverMode = true))

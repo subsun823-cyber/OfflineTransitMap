@@ -1619,6 +1619,7 @@ fun MapLibreMapView(
                     }
 
                     // 最新のGPS位置を取り込み（同一座標なら内部で自動スキップされる）
+                    val frameMs = frameNs / 1_000_000L
                     val rawFix = currentNavLocation
                     if (rawFix != null) {
                         navTracker.onLocationFix(
@@ -1628,13 +1629,14 @@ fun MapLibreMapView(
                             speedMps = if (rawFix.hasSpeed()) rawFix.speed.toDouble() else 0.0,
                             hasBearing = rawFix.hasBearing(),
                             bearingDeg = if (rawFix.hasBearing()) rawFix.bearing.toDouble() else 0.0,
-                            maxSnapMeters = if (currentIsTrainNav) 800.0 else 95.0
+                            maxSnapMeters = if (currentIsTrainNav) 800.0 else 95.0,
+                            nowMs = frameMs
                         )
                     }
 
                     if (navTracker.isInitialized) {
                         val lookAheadM = if (currentIsTrainNav) 70.0 else 22.0
-                        navTracker.stepFrame(dtSec, lookAheadMeters = lookAheadM)
+                        navTracker.stepFrame(dtSec, lookAheadMeters = lookAheadM, nowMs = frameMs)
 
                         val dLat = navTracker.displayLat
                         val dLon = navTracker.displayLon
@@ -1683,10 +1685,10 @@ fun MapLibreMapView(
                                 abs(((smoothCamBearing - lastCamBearing + 540.0) % 360.0) - 180.0)
                             }
                             val needsCamUpdate = lastCamLat.isNaN() ||
-                                abs(camLat - lastCamLat) > 1.5e-7 ||
-                                abs(camLon - lastCamLon) > 1.5e-7 ||
-                                abs(smoothCamTilt - lastCamTilt) > 0.08 ||
-                                brgChangeFromLast > 0.08 ||
+                                abs(camLat - lastCamLat) > 1.0e-8 ||
+                                abs(camLon - lastCamLon) > 1.0e-8 ||
+                                abs(smoothCamTilt - lastCamTilt) > 0.05 ||
+                                brgChangeFromLast > 0.05 ||
                                 abs(targetZoom - lastCamZoom) > 0.005 ||
                                 topP != lastCamTopP ||
                                 botP != lastCamBotP
@@ -1731,8 +1733,16 @@ fun MapLibreMapView(
                         // 3. 電車・バス・徒歩・自転車すべてで、青いルート線の先端を現在地アイコンの正確な補間座標へ同期トリミング
                         //    （現在地が青線を通り越したり、1Hzの古いremainingPathでガクッと跳ねる現象を根本解消）
                         val nowMs = System.currentTimeMillis()
-                        val trimIntervalMs = if (saverMode) 450L else 66L
-                        val trimMinMeters = if (saverMode) 4.0 else 0.8
+                        val trimIntervalMs = when {
+                            saverMode -> 450L
+                            currentIsTrainNav -> 180L
+                            else -> 80L
+                        }
+                        val trimMinMeters = when {
+                            saverMode -> 4.0
+                            currentIsTrainNav -> 4.0
+                            else -> 0.8
+                        }
                         if (navTracker.isLockedOnPath && routeSource != null &&
                             (lastTrimmedS < 0.0 || (nowMs - lastRouteTrimMs >= trimIntervalMs && abs(navTracker.currentAlongMeters - lastTrimmedS) >= trimMinMeters))
                         ) {
@@ -2513,6 +2523,7 @@ internal class SmoothMapNavTracker {
     private var lastFixTimeMs: Long = 0L
     private var lastFixLat: Double = 0.0
     private var lastFixLon: Double = 0.0
+    private var estimatedFixIntervalSec: Double = 1.0
 
     fun reset() {
         isInitialized = false
@@ -2526,6 +2537,7 @@ internal class SmoothMapNavTracker {
         smoothFreeVelLat = 0.0
         smoothFreeVelLon = 0.0
         lastFixTimeMs = 0L
+        estimatedFixIntervalSec = 1.0
     }
 
     fun setMasterPolyline(points: List<Pair<Double, Double>>) {
@@ -2582,6 +2594,9 @@ internal class SmoothMapNavTracker {
         } else {
             1.0
         }
+        if (lastFixTimeMs > 0L && dtFixSec in 0.45..3.2) {
+            estimatedFixIntervalSec = (estimatedFixIntervalSec * 0.70 + dtFixSec * 0.30).coerceIn(0.85, 2.4)
+        }
 
         val movedMeters = if (isInitialized) {
             calcDistanceMeters(lastFixLat, lastFixLon, lat, lon).toDouble()
@@ -2613,10 +2628,13 @@ internal class SmoothMapNavTracker {
             return
         }
 
+        // 電車・バス等の走行時はGPSドップラー速度（speedMps）の方が座標差分より圧倒的に安定しているため優先加重する
         val effectiveFixSpeed = when {
             hasSpeed && speedMps < 0.45 -> 0.0
+            hasSpeed && speedMps >= 1.5 && measuredSpeed >= 0.4 ->
+                (speedMps * 0.78 + measuredSpeed * 0.22)
             hasSpeed && speedMps >= 0.45 && measuredSpeed >= 0.4 ->
-                (speedMps * 0.50 + measuredSpeed * 0.50)
+                (speedMps * 0.60 + measuredSpeed * 0.40)
             hasSpeed && speedMps >= 0.45 -> speedMps
             measuredSpeed >= 0.5 -> measuredSpeed
             else -> 0.0
@@ -2643,8 +2661,16 @@ internal class SmoothMapNavTracker {
                 if (deltaS >= -5.0 || abs(deltaS) > 120.0) {
                     if (newS > targetS && effectiveFixSpeed >= 0.35) {
                         val pathSpeed = (deltaS / dtFixSec).coerceIn(0.0, 55.0)
-                        val blendedInput = (effectiveFixSpeed * 0.45 + pathSpeed * 0.55)
-                        currentSpeedMps = currentSpeedMps * 0.45 + blendedInput * 0.55
+                        val blendedInput = if (hasSpeed && speedMps >= 1.5) {
+                            effectiveFixSpeed * 0.75 + pathSpeed * 0.25
+                        } else {
+                            effectiveFixSpeed * 0.50 + pathSpeed * 0.50
+                        }
+                        currentSpeedMps = if (currentSpeedMps < 0.5) {
+                            blendedInput
+                        } else {
+                            currentSpeedMps * 0.55 + blendedInput * 0.45
+                        }
                     } else if (effectiveFixSpeed < 0.35) {
                         currentSpeedMps = 0.0
                     }
@@ -2683,9 +2709,10 @@ internal class SmoothMapNavTracker {
     }
 
     /**
-     * 毎フレーム (60fps) 呼ばれ、フレームレート非依存の指数平滑で displayLat / displayLon / displayBearing を滑らかに前進させる。
-     * - 目標距離を超過（diffS < 0）した際は確実に 0 m/s まで減速（大幅超過時は滑らかに戻す）し、
-     *   ルートの青線や実際の現在地を通り越して飛び出す現象を完全に防止する。
+     * 毎フレーム (60fps) 呼ばれ、C1連続の巡航予測＋位相同期速度制御により displayLat / displayLon / displayBearing を
+     * 1Hz GPS更新の合間も途切れず等速・滑らかに前進させる。
+     * - 1Hz測位間隔（および遅延時）を100%巡航速度で連続補間するため、0.5秒ごとの急停止・急発進（カクつき）が発生しない
+     * - GPS途絶時は cruiseHoldSec 超過後に滑らかに減速し、停車時・ルート終端では確実に停止して青線通り越しを防止する
      */
     fun stepFrame(
         dtSec: Double,
@@ -2700,19 +2727,30 @@ internal class SmoothMapNavTracker {
             0.0
         }
 
-        // 1.8秒以上新しいGPS測位が来ない場合（停車・信号待ちなど）は滑らかに減速して飛び出しを防止
-        val decayFactor = if (elapsedSinceFixSec > 1.8) {
-            (1.0 - (elapsedSinceFixSec - 1.8) * 0.65).coerceIn(0.0, 1.0)
-        } else {
-            1.0
+        // 通常のGPS測位間隔（例: 1.0秒〜1.5秒）の間は100%巡航速度で滑らかに連続進行し、
+        // 測位間隔の1.45倍を超えてGPSが途絶えた場合のみ1.4秒かけてC1連続に減速する
+        val cruiseHoldSec = (estimatedFixIntervalSec * 1.45).coerceIn(1.35, 2.8)
+        val decelRampSec = 1.4
+        val decayFactor = when {
+            elapsedSinceFixSec <= cruiseHoldSec -> 1.0
+            elapsedSinceFixSec >= cruiseHoldSec + decelRampSec -> 0.0
+            else -> 1.0 - (elapsedSinceFixSec - cruiseHoldSec) / decelRampSec
         }
-        val activeCruiseSpeed = if (currentSpeedMps < 0.35) 0.0 else currentSpeedMps * decayFactor
+        val baseCruiseSpeed = if (currentSpeedMps < 0.35) 0.0 else currentSpeedMps
+        val activeCruiseSpeed = baseCruiseSpeed * decayFactor
 
         if (isLockedOnPath && masterPath.size >= 2 && cumDist.isNotEmpty()) {
             val totalLen = cumDist.last()
-            // 1Hz GPSフレーム間を滑らかに繋ぐ控えめな先読み（最大0.50秒・実測速度の75%まで・終端厳密クランプ）
-            val deadReckonSec = if (activeCruiseSpeed < 0.35) 0.0 else elapsedSinceFixSec.coerceIn(0.0, 0.50)
-            val predictedTargetS = (targetS + activeCruiseSpeed * deadReckonSec * 0.75).coerceIn(0.0, totalLen)
+            // 速度関数の厳密な時間積分により、位置も速度も折れ目ゼロ（C1連続）で予測目標距離を算出
+            val predictedAdvance = if (baseCruiseSpeed < 0.35) {
+                0.0
+            } else if (elapsedSinceFixSec <= cruiseHoldSec) {
+                baseCruiseSpeed * elapsedSinceFixSec
+            } else {
+                val over = (elapsedSinceFixSec - cruiseHoldSec).coerceIn(0.0, decelRampSec)
+                baseCruiseSpeed * (cruiseHoldSec + over - (over * over) / (2.0 * decelRampSec))
+            }
+            val predictedTargetS = (targetS + predictedAdvance).coerceIn(0.0, totalLen)
             val diffS = predictedTargetS - displayS
 
             if (activeCruiseSpeed < 0.2 && abs(diffS) < 0.35) {
@@ -2721,26 +2759,35 @@ internal class SmoothMapNavTracker {
             } else if (abs(diffS) > 350.0) {
                 displayS = predictedTargetS
                 smoothVelMps = activeCruiseSpeed
-            } else {
+            } else if (activeCruiseSpeed >= 0.45) {
+                // 走行中: 穏やかな位相同期（PLL）制御で±数mのGPS揺らぎを1秒かけて無感吸収し、等速の滑らかさを最優先
                 val desiredVel = when {
                     diffS >= 0.0 -> {
-                        val maxCatchUp = maxOf(activeCruiseSpeed * 1.45 + 3.0, 8.0)
-                        (activeCruiseSpeed + diffS * 1.85).coerceIn(0.0, minOf(maxCatchUp, 55.0))
+                        val maxCatchUp = maxOf(activeCruiseSpeed * 1.32 + 3.0, 8.0)
+                        (activeCruiseSpeed + diffS * 0.90).coerceIn(0.0, minOf(maxCatchUp, 55.0))
                     }
-                    diffS > -18.0 -> {
-                        // 目標より少しでも先に出てしまった場合は確実に減速・停止して追い越さない
-                        (activeCruiseSpeed + diffS * 1.75).coerceIn(0.0, activeCruiseSpeed)
+                    diffS > -25.0 -> {
+                        // GPS揺らぎで僅かに先行した場合は急ブレーキせず最低30%速度まで緩やかに調整して合流
+                        (activeCruiseSpeed + diffS * 0.85).coerceIn(activeCruiseSpeed * 0.30, activeCruiseSpeed)
                     }
                     else -> {
-                        // GPS補正等で大きく先行している場合は滑らかに正しい位置へ戻す
-                        (diffS * 2.5).coerceIn(-25.0, 0.0)
+                        // 大幅超過時のみ滑らかに正しい位置へ引き戻す
+                        (diffS * 1.8).coerceIn(-25.0, 0.0)
                     }
                 }
-
-                val velAlpha = (1.0 - exp(-safeDt * 8.5)).coerceIn(0.0, 1.0)
+                val velAlpha = (1.0 - exp(-safeDt * 5.5)).coerceIn(0.0, 1.0)
                 smoothVelMps += (desiredVel - smoothVelMps) * velAlpha
+                displayS = (displayS + smoothVelMps * safeDt).coerceIn(0.0, totalLen)
+            } else {
+                // 停車・極低速時: 目標地点を超えて飛び出さないよう素早く減衰停止
+                val desiredVel = when {
+                    diffS > 0.0 -> (diffS * 2.0).coerceIn(0.0, 10.0)
+                    diffS > -18.0 -> 0.0
+                    else -> (diffS * 2.0).coerceIn(-20.0, 0.0)
+                }
+                val brakeAlpha = (1.0 - exp(-safeDt * 12.0)).coerceIn(0.0, 1.0)
+                smoothVelMps += (desiredVel - smoothVelMps) * brakeAlpha
                 val nextS = (displayS + smoothVelMps * safeDt).coerceIn(0.0, totalLen)
-                // 目標を超過して前へ突き抜けないようハードガード
                 displayS = if (diffS >= 0.0 && nextS > predictedTargetS) {
                     predictedTargetS
                 } else {

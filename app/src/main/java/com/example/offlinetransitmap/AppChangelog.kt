@@ -24,6 +24,17 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-11-smooth-train-nav-c1-cruise-tracking",
+            date = "2026/12/11",
+            category = ChangeCategory.FIX,
+            title = "電車ナビ中の現在地追従の1秒ごとのカクつき（0.5秒停止→急発進）を解消し滑らか追従化",
+            summary = "①SmoothMapNavTracker でGPS測位間の先読みを「最大0.50秒×75%速度」で頭打ちにしていたため、80km/h台の電車走行時に毎秒0.5秒間フリーズ→次GPSで急発進を繰り返していた根本原因を解消しました。測位間隔に合わせて100%巡航速度でC1連続に予測補間し、±数mのGPS揺らぎも穏やかな位相同期速度制御（PLL）で無感吸収する方式へ刷新しました。②車内での座標差分ノイズに影響されにくいGPSドップラー速度を優先加重し、VSYNCフレームクロック（frameNs）と統一しました。③電車ナビ時のルート青線GeoJSONトリミング間隔を180msに最適化し、UIスレッドのマイクロヒッチも低減しました。",
+            modifiedFiles = listOf(
+                "MapLibreMapView.kt",
+                "PowerOptimizationPolicyTest.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-10-fix-false-departed-status-before-selected-stop",
             date = "2026/12/10",
             category = ChangeCategory.FIX,
