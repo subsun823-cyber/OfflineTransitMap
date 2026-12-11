@@ -24,6 +24,20 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-11-fix-resumed-service-misclassified-as-suspended",
+            date = "2026/12/11",
+            category = ChangeCategory.FIX,
+            title = "「〇〇時ごろに再開いたしました」等の運転再開済み情報が「運転見合わせ」と誤判定される不具合を修正",
+            summary = "運行情報本文に過去の「運転を見合わせていましたが」「運転見合わせとなっていましたが」等の語が含まれる場合、後ろに「〇〇時ごろに再開いたしました」「運転を再開しました」と明記されていても見合わせ判定（suspend）に引っ張られていた不具合を修正しました。共通分類器 ServiceStatusTextClassifier を新設し、JR東日本・JR東海（在来線／東海道新幹線）・ODPT私鉄のすべてで、再開済みは残遅延の有無に応じて「遅延／運転再開／平常運転」へ正しく分類し、「再開見込み／再開予定」や「引き続き運転を見合わせています」等の未再開ケースのみ見合わせ維持とするよう厳密化しました。",
+            modifiedFiles = listOf(
+                "ServiceStatusBoard.kt",
+                "OdptPrivateRailRealtimeManager.kt",
+                "JrEastRealtimeManager.kt",
+                "JrCentralRealtimeManager.kt",
+                "ServiceStatusResumptionTest.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-11-rich-notifications-and-dual-widgets",
             date = "2026/12/11",
             category = ChangeCategory.FEATURE,

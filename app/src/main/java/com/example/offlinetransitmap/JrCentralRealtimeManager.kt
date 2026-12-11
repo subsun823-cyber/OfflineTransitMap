@@ -398,6 +398,10 @@ object JrCentralRealtimeManager {
     private fun classifyZairaisenStatus(statusId: String, statusNameJa: String, messageText: String): Pair<String, String> {
         val st = statusNameJa.trim()
         val msg = messageText.trim()
+        // 「運転を見合わせていましたが、〇〇時ごろに再開いたしました」等の再開済み文面が見合わせ語に引っ張られないよう優先判定
+        ServiceStatusTextClassifier.classifyResumedStatus(st, msg)?.let { (kind, label) ->
+            return kind to label
+        }
         return when {
             st.startsWith("運転見合わせ") || st.contains("見合わせ") ||
                 statusId in setOf("0001", "0002", "0003", "0004", "0005") ->
@@ -639,7 +643,10 @@ object JrCentralRealtimeManager {
             }
         }.trim()
 
+        val resumedShinkansen = ServiceStatusTextClassifier.classifyResumedStatus("", combinedText)
         val (kind, label, note) = when {
+            resumedShinkansen != null ->
+                Triple(resumedShinkansen.first, resumedShinkansen.second, combinedText)
             combinedText.contains("運転を見合わせ") || combinedText.contains("見合わせ") ->
                 Triple("suspend", "運転見合わせ", combinedText)
             combinedText.contains("遅れ") || combinedText.contains("遅延") || combinedText.contains("運休") ->

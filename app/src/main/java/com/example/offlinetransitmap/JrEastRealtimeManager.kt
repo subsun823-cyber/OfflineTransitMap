@@ -712,7 +712,9 @@ object JrEastRealtimeManager {
             val rawKind = stMatch?.groupValues?.get(1)?.trim()?.lowercase().orEmpty()
             val statusLabel = stMatch?.groupValues?.get(2)?.let(::cleanHtml).orEmpty()
             val noteText = noteRegex.find(block)?.groupValues?.get(1)?.let(::cleanHtml).orEmpty()
+            val resumed = ServiceStatusTextClassifier.classifyResumedStatus(statusLabel, noteText)
             val statusKind = when {
+                resumed != null -> resumed.first
                 rawKind.contains("suspend") || statusLabel.contains("見合") || statusLabel.contains("運休") -> "suspend"
                 rawKind.contains("delay") || statusLabel.contains("遅延") || statusLabel.contains("遅れ") -> "delay"
                 rawKind.contains("normal") || statusLabel.contains("平常") -> "normal"
@@ -721,11 +723,19 @@ object JrEastRealtimeManager {
                 rawKind.contains("info") || statusLabel.contains("お知らせ") -> "info"
                 else -> "normal"
             }
+            val effectiveLabel = when {
+                resumed != null -> if (statusLabel.contains("見合") || statusLabel.isBlank()) resumed.second else statusLabel
+                statusLabel.isNotBlank() -> statusLabel
+                statusKind == "normal" -> "平常運転"
+                statusKind == "suspend" -> "運転見合わせ"
+                statusKind == "info" -> "お知らせ"
+                else -> "遅延"
+            }
             result.add(
                 PublicLineStatus(
                     lineNameJa = lineName,
                     statusKind = statusKind,
-                    statusLabel = statusLabel.ifBlank { if (statusKind == "normal") "平常運転" else "遅延" },
+                    statusLabel = effectiveLabel,
                     noteText = noteText,
                     fetchedEpochSec = fetchedEpochSec
                 )

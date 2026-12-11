@@ -109,6 +109,131 @@ internal data class MetroServiceBoardSnapshot(
 }
 
 /**
+ * 運行情報テキストから「すでに運転再開済みか」「再開後も別区間で見合わせ継続中か」を判定する共通分類器。
+ * 「運転見合わせ〜、〇〇時ごろに再開いたしました」のような文面が「見合わせ」の語に引っ張られて
+ * 見合わせ判定され続ける不具合をJR東日本・JR東海・ODPT私鉄のすべてで防止する。
+ */
+internal object ServiceStatusTextClassifier {
+    private val COMPLETED_RESUME_PHRASES = listOf(
+        "運転を再開しました",
+        "運転を再開いたしました",
+        "運転を再開致しました",
+        "運転を再開しており",
+        "運転を再開してい",
+        "運転を再開し",
+        "運転再開しました",
+        "運転再開いたしました",
+        "運転再開致しました",
+        "運転再開しており",
+        "運転再開してい",
+        "運転再開済み",
+        "運転見合わせを解除",
+        "見合わせを解除",
+        "に再開しました",
+        "に再開いたしました",
+        "に再開致しました",
+        "に再開しており",
+        "に再開してい",
+        "に再開し",
+        "を再開しました",
+        "を再開いたしました",
+        "を再開致しました",
+        "を再開しており",
+        "を再開してい",
+        "再開しました",
+        "再開いたしました",
+        "再開致しました",
+        "再開しております",
+        "再開しています",
+        "再開済み"
+    )
+
+    private val ONGOING_SUSPENSION_AFTER_RESUME = listOf(
+        "引き続き運転を見合わせ",
+        "引き続き見合わせ",
+        "現在も運転を見合わせ",
+        "現在も見合わせ",
+        "運転を見合わせています",
+        "運転を見合わせております",
+        "見合わせています",
+        "見合わせております",
+        "終日運転を見合わせ",
+        "終日運休"
+    )
+
+    private val RESIDUAL_DELAY_PHRASES = listOf(
+        "遅れ",
+        "遅延",
+        "ダイヤ乱れ",
+        "ダイヤが乱れ",
+        "運休",
+        "直通運転を中止",
+        "直通運転中止",
+        "運転を中止"
+    )
+
+    private val NORMAL_PHRASES = listOf(
+        "平常運転",
+        "平常どおり",
+        "平常通り",
+        "おおむね平常",
+        "遅延はありません",
+        "遅れはありません"
+    )
+
+    private fun normalize(text: String): String =
+        text.replace(" ", "").replace("　", "").replace("\n", "").trim()
+
+    fun isResumedWithoutOngoingSuspension(text: String): Boolean {
+        val norm = normalize(text)
+        if (norm.isEmpty()) return false
+
+        var lastResumeEnd = -1
+        for (phrase in COMPLETED_RESUME_PHRASES) {
+            val idx = norm.lastIndexOf(phrase)
+            if (idx >= 0) {
+                val end = idx + phrase.length
+                if (end > lastResumeEnd) lastResumeEnd = end
+            }
+        }
+        if (lastResumeEnd < 0) return false
+
+        if (norm.contains("引き続き運転を見合わせ") || norm.contains("引き続き見合わせ") ||
+            norm.contains("現在も運転を見合わせ") || norm.contains("現在も見合わせ")
+        ) {
+            return false
+        }
+
+        val afterResume = norm.substring(lastResumeEnd)
+        if (ONGOING_SUSPENSION_AFTER_RESUME.any { afterResume.contains(it) }) {
+            return false
+        }
+        return true
+    }
+
+    /**
+     * 再開済みと判定された場合に適切な (statusKind, statusLabel) を返す。未再開・一部継続見合わせなら null。
+     */
+    fun classifyResumedStatus(statusLabel: String, detailText: String): Pair<String, String>? {
+        val combined = "$statusLabel $detailText"
+        if (!isResumedWithoutOngoingSuspension(combined)) return null
+        val norm = normalize(combined)
+        val hasNegatedDelay = norm.contains("遅延はありません") ||
+            norm.contains("遅れはありません") ||
+            norm.contains("遅延は発生していません") ||
+            norm.contains("遅れは発生していません")
+        if (hasNegatedDelay) return "normal" to "平常運転"
+
+        val hasResidualDelay = RESIDUAL_DELAY_PHRASES.any { norm.contains(it) }
+        return when {
+            hasResidualDelay -> "delay" to "遅延"
+            NORMAL_PHRASES.any { norm.contains(it) } -> "normal" to "平常運転"
+            else -> "info" to "運転再開"
+        }
+    }
+}
+
+/**
  * 路線名から首都圏地図上の代表フォーカス地点（主要ハブ駅座標）を返す。
  */
 internal fun resolveLineFocusCoordinate(lineName: String): Pair<Pair<Double, Double>, String> {
@@ -261,7 +386,7 @@ internal fun buildMetroServiceStatusBoard(
         val labelJp = when (pr.statusKind) {
             "suspend" -> "運転見合わせ"
             "delay" -> "遅延"
-            "info" -> "お知らせ"
+            "info" -> if (ServiceStatusTextClassifier.isResumedWithoutOngoingSuspension(pr.statusTextJa)) "運転再開" else "お知らせ"
             else -> "平常運転"
         }
         if (isExcludedFromLcdServiceInfo(pr.lineNameJa, labelJp, pr.statusTextJa, isCurrentOrTransferLine = false)) {

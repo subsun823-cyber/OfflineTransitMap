@@ -713,9 +713,22 @@ object OdptPrivateRailRealtimeManager {
             combined.contains("運転見合わせはありません")
         if (hasNegatedDelay) return "normal"
 
+        // 「運転を見合わせていましたが、〇〇時ごろに再開いたしました」等の再開済み文面を最優先で判定し、
+        // 過去の「運転見合わせ」語に引っ張られて見合わせ判定され続けるのを防ぐ
+        ServiceStatusTextClassifier.classifyResumedStatus(statusLabel, statusTextJa)?.let { (resumedKind, _) ->
+            return resumedKind
+        }
+
+        val hasFullSuspension = combined.contains("運転見合") ||
+            combined.contains("見合わせて") ||
+            combined.contains("見合わせ") ||
+            combined.contains("終日運休") ||
+            combined.contains("全列車運休") ||
+            combined.contains("全線運休")
+
         return when {
-            combined.contains("運転見合") || combined.contains("運休") || combined.contains("見合わせて") -> "suspend"
-            combined.contains("遅れ") || combined.contains("遅延") || combined.contains("ダイヤ乱れ") -> "delay"
+            hasFullSuspension -> "suspend"
+            combined.contains("遅れ") || combined.contains("遅延") || combined.contains("ダイヤ乱れ") || combined.contains("運休") -> "delay"
             normalNegations.any { combined.contains(it) } -> "normal"
             else -> "info"
         }
