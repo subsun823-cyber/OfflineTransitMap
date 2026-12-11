@@ -80,6 +80,63 @@ object NavigationState {
     var isRerouting by mutableStateOf(false) // ルート再探索中フラグ
     var batterySaverMode by mutableStateOf(false)
     var isAppForeground by mutableStateOf(true)
+    var alertsMuted by mutableStateOf(false) // 通知シェードから切替可能な降車・曲がり角アラート消音
+}
+
+internal data class RichNavNotificationSpec(
+    val subText: String,
+    val expandedText: String,
+    val progressPercent: Int?
+)
+
+internal fun buildRichNavNotificationSpec(
+    title: String,
+    baseText: String,
+    guidance: Guidance?,
+    itinerary: Itinerary?,
+    alertsMuted: Boolean
+): RichNavNotificationSpec {
+    val destName = itinerary?.legs?.lastOrNull()?.toName?.takeIf { it.isNotBlank() }
+    val etaText = guidance?.arrival?.let { "%02d:%02d着予定".format(it.hour, it.minute) }
+    val remMin = guidance?.remainingMinutes?.coerceAtLeast(0L)
+
+    val subParts = ArrayList<String>(4)
+    if (!destName.isNullOrBlank()) subParts.add(destName)
+    if (!etaText.isNullOrBlank()) subParts.add(etaText)
+    if (remMin != null && remMin > 0L) subParts.add("残り${remMin}分")
+    if (alertsMuted) subParts.add("アラート消音中")
+    val subText = subParts.joinToString(" · ")
+
+    val lines = ArrayList<String>(4)
+    if (baseText.isNotBlank()) lines.add(baseText)
+    val nextHint = guidance?.next?.trim().orEmpty()
+    if (nextHint.isNotBlank() && !baseText.contains(nextHint)) {
+        lines.add("次：$nextHint")
+    }
+    if (itinerary != null && guidance != null) {
+        val transitLeg = itinerary.legs.firstOrNull { !it.isWalk && it.lineName.isNotBlank() }
+        if (guidance.kind == GuidanceKind.RIDE && transitLeg != null) {
+            val stopCount = (transitLeg.intermediateStops.size + 1).coerceAtLeast(1)
+            val rideMeta = buildList {
+                add(transitLeg.lineName)
+                if (transitLeg.headsign.isNotBlank()) add("${transitLeg.headsign}方面")
+                if (transitLeg.platform.isNotBlank()) add(transitLeg.platform)
+                add("降車：${transitLeg.toName}（${stopCount}駅先）")
+            }.joinToString(" · ")
+            lines.add(rideMeta)
+        }
+    }
+    val progressPct = if (itinerary != null && guidance != null) {
+        val totalMin = java.time.Duration.between(itinerary.departure, itinerary.arrival).toMinutes().coerceAtLeast(1L)
+        val done = (totalMin - guidance.remainingMinutes.coerceAtLeast(0L)).coerceIn(0L, totalMin)
+        ((done * 100L) / totalMin).toInt().coerceIn(0, 100)
+    } else null
+
+    return RichNavNotificationSpec(
+        subText = subText,
+        expandedText = lines.joinToString("\n").ifBlank { title },
+        progressPercent = progressPct
+    )
 }
 
 /**
@@ -596,7 +653,9 @@ object NavigationController {
         )
         NavigationState.guidance = initGuidance
         NavigationState.remainingPath = itin.legs.flatMap { it.path }
+        NavigationState.alertsMuted = false
         NavigationState.active = true
+        TransitStatusWidgetProvider.requestUpdate(context)
         try {
             ContextCompat.startForegroundService(
                 context,
@@ -612,7 +671,9 @@ object NavigationController {
         NavigationState.active = false
         NavigationState.guidance = null
         NavigationState.remainingPath = null
+        NavigationState.alertsMuted = false
         TransitDeadReckoningEngine.reset()
+        TransitStatusWidgetProvider.requestUpdate(context)
     }
 }
 
@@ -625,6 +686,7 @@ class NavigationService : Service() {
         private const val NOTIF_STATUS = 1001
         private const val NOTIF_ALERT = 1002 // お知らせ通知用ID（1件のみ保持して上書き・適宜消去）
         private const val ACTION_STOP = "com.example.offlinetransitmap.NAV_STOP"
+        private const val ACTION_TOGGLE_ALERT_MUTE = "com.example.offlinetransitmap.NAV_TOGGLE_ALERT_MUTE"
         private const val TICK_MS = 10_000L
         private const val ARRIVE_M = 120      // 降りる停留所に着いたとみなす距離(m)
         private const val NEAR_M = 500        // 「まもなく」を知らせる距離(m)
@@ -883,6 +945,16 @@ class NavigationService : Service() {
         try {
             isServiceDestroyed = false
             runCatching { createChannels() }
+            if (intent?.action == ACTION_TOGGLE_ALERT_MUTE && NavigationState.itinerary != null) {
+                NavigationState.alertsMuted = !NavigationState.alertsMuted
+                if (NavigationState.alertsMuted) dismissAlert()
+                val curTitle = lastStatusTitle ?: NavigationState.guidance?.title ?: "ナビゲーション中"
+                val curText = lastStatusText ?: NavigationState.guidance?.subtitle ?: ""
+                runCatching {
+                    getSystemService(NotificationManager::class.java)?.notify(NOTIF_STATUS, buildStatus(curTitle, curText))
+                }
+                return START_NOT_STICKY
+            }
             if (intent?.action == ACTION_STOP || NavigationState.itinerary == null) {
                 // startForegroundService で起動された直後の ForegroundServiceDidNotStartInTimeException を防止
                 val stopNotif = runCatching { buildStatus("ナビゲーション終了", "案内を終了しています") }.getOrNull()
@@ -1059,17 +1131,42 @@ class NavigationService : Service() {
             Intent(this, NavigationService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        return NotificationCompat.Builder(this, CHANNEL_STATUS)
+        val toggleMute = PendingIntent.getService(
+            this, 2,
+            Intent(this, NavigationService::class.java).setAction(ACTION_TOGGLE_ALERT_MUTE),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val openStatus = AppShortcutIntent.buildPendingIntent(
+            this, 3,
+            AppShortcutIntent.buildActionIntent(this, AppShortcutIntent.ACTION_OPEN_SERVICE_STATUS)
+        )
+        val spec = buildRichNavNotificationSpec(
+            title = title,
+            baseText = text,
+            guidance = NavigationState.guidance,
+            itinerary = route ?: NavigationState.itinerary,
+            alertsMuted = NavigationState.alertsMuted
+        )
+        val muteLabel = if (NavigationState.alertsMuted) "アラートON" else "消音"
+        val builder = NotificationCompat.Builder(this, CHANNEL_STATUS)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(spec.expandedText))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
             .setContentIntent(openAppIntent())
+            .addAction(0, "運行情報", openStatus)
+            .addAction(0, muteLabel, toggleMute)
             .addAction(0, "ナビ終了", stop)
-            .build()
+        if (spec.subText.isNotBlank()) {
+            builder.setSubText(spec.subText)
+        }
+        spec.progressPercent?.let { pct ->
+            builder.setProgress(100, pct, false)
+        }
+        return builder.build()
     }
 
     private fun showStatus(title: String, text: String) {
@@ -1077,17 +1174,22 @@ class NavigationService : Service() {
         // 同一内容の通知IPC連打を完全抑止（タイトル変更は即時、距離などの小変更は3秒以上あけて更新）
         if (title == lastStatusTitle && text == lastStatusText) return
         if (title == lastStatusTitle && (nowMs - lastStatusNotifyMs) < 3_000L) return
+        val titleChanged = title != lastStatusTitle
         lastStatusTitle = title
         lastStatusText = text
         lastStatusNotifyMs = nowMs
         runCatching {
             getSystemService(NotificationManager::class.java)?.notify(NOTIF_STATUS, buildStatus(title, text))
         }
+        if (titleChanged) {
+            TransitStatusWidgetProvider.requestUpdate(this)
+        }
     }
 
     // 音や振動つきのお知らせ(同じ key では1回だけ、通知が溜まらないよう最新1件に上書き)
     private fun alert(key: String, title: String, text: String) {
         if (!firedAlerts.add(key)) return
+        if (NavigationState.alertsMuted) return
         runCatching {
             val n = NotificationCompat.Builder(this, CHANNEL_ALERT)
                 .setSmallIcon(R.mipmap.ic_launcher)

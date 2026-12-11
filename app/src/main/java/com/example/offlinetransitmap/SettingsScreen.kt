@@ -635,6 +635,69 @@ fun SettingsScreen(
                 }
             }
             item {
+                var isRefreshingWidgets by remember { mutableStateOf(false) }
+                val notifPermLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    if (granted) {
+                        onChange(preferences.copy(quickStatusNotificationEnabled = true))
+                        QuickStatusNotificationManager.syncQuickStatusNotificationAsync(context, true)
+                    } else {
+                        Toast.makeText(context, "通知権限が許可されていません", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                SettingsGroup("通知・ウィジェット") {
+                    SettingSwitch(
+                        "通知バーにマイ駅・運行情報を常駐表示",
+                        "次発電車・終電・運行情報を通知バーから確認でき、更新・自宅検索・運行情報へ1タップ移動できます",
+                        preferences.quickStatusNotificationEnabled
+                    ) { enabled ->
+                        if (enabled && !QuickStatusNotificationManager.hasNotificationPermission(context)) {
+                            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                                notifPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        } else {
+                            onChange(preferences.copy(quickStatusNotificationEnabled = enabled))
+                            QuickStatusNotificationManager.syncQuickStatusNotificationAsync(context, enabled)
+                        }
+                    }
+
+                    HorizontalDivider()
+                    SettingSwitch(
+                        "遅延・運転見合わせを通知",
+                        "運転見合わせや明確な遅延を検知したときに通知でお知らせします（同一路線は30分間再通知しません）",
+                        preferences.delayAlertNotificationEnabled
+                    ) { enabled ->
+                        onChange(preferences.copy(delayAlertNotificationEnabled = enabled))
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            if (isRefreshingWidgets) return@OutlinedButton
+                            isRefreshingWidgets = true
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    QuickStatusNotificationManager.refreshLiveFeedsLight(context, forceRefresh = true)
+                                    if (preferences.quickStatusNotificationEnabled) {
+                                        QuickStatusNotificationManager.showOrUpdateQuickStatusNotification(context)
+                                    }
+                                    TransitStatusWidgetProvider.requestUpdate(context, fetchLive = false)
+                                    ServiceStatusWidgetProvider.requestUpdate(context, fetchLive = false)
+                                }
+                                isRefreshingWidgets = false
+                                Toast.makeText(context, "通知とウィジェットを最新情報へ更新しました", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        enabled = !isRefreshingWidgets,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (isRefreshingWidgets) "更新中…" else "通知・ウィジェットを今すぐ更新")
+                    }
+                    SettingNote("ホーム画面のウィジェット一覧から「マイ駅 次発・運行情報」（複数駅切替・次発3本・ナビ中表示・クイック起動）と「運行情報・クイック出発」（遅延一覧・自宅／職場ルート）の2種類を配置できます。")
+                }
+            }
+            item {
                 var showCrossingSpotsDialog by remember { mutableStateOf(false) }
                 SettingsGroup("趣味モード（鉄道ライブ＆撮影）") {
                     SettingSwitch(

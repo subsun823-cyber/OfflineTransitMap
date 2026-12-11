@@ -48,7 +48,7 @@
         <receiver
             android:name=".TransitStatusWidgetProvider"
             android:exported="true"
-            android:label="オフライン乗換 次発・終電">
+            android:label="マイ駅 次発・運行情報">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -56,6 +56,22 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/transit_status_widget_info" />
         </receiver>
+
+        <receiver
+            android:name=".ServiceStatusWidgetProvider"
+            android:exported="true"
+            android:label="運行情報・クイック出発">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/service_status_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".QuickStatusActionReceiver"
+            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -107,13 +107,40 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import java.time.LocalDateTime
 
+data class PendingAppShortcut(
+    val nonce: Int,
+    val action: String,
+    val stationId: String = "",
+    val stationName: String = "",
+    val stationLat: Double = 0.0,
+    val stationLon: Double = 0.0,
+    val stationKind: String = "rail"
+)
+
 class MainActivity : ComponentActivity() {
     private var openTripPlannerNonce by mutableIntStateOf(0)
+    private var shortcutCounter = 0
+    private var pendingShortcut by mutableStateOf<PendingAppShortcut?>(null)
 
     private fun consumeIntentExtras(intent: Intent?) {
-        if (intent?.getBooleanExtra(TripPlannerBackgroundService.EXTRA_OPEN_TRIP_PLANNER, false) == true) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(TripPlannerBackgroundService.EXTRA_OPEN_TRIP_PLANNER, false)) {
             openTripPlannerNonce++
             intent.removeExtra(TripPlannerBackgroundService.EXTRA_OPEN_TRIP_PLANNER)
+        }
+        val shortcutAction = intent.getStringExtra(AppShortcutIntent.EXTRA_APP_ACTION)
+        if (!shortcutAction.isNullOrBlank()) {
+            shortcutCounter++
+            pendingShortcut = PendingAppShortcut(
+                nonce = shortcutCounter,
+                action = shortcutAction,
+                stationId = intent.getStringExtra(AppShortcutIntent.EXTRA_STATION_ID).orEmpty(),
+                stationName = intent.getStringExtra(AppShortcutIntent.EXTRA_STATION_NAME).orEmpty(),
+                stationLat = intent.getDoubleExtra(AppShortcutIntent.EXTRA_STATION_LAT, 0.0),
+                stationLon = intent.getDoubleExtra(AppShortcutIntent.EXTRA_STATION_LON, 0.0),
+                stationKind = intent.getStringExtra(AppShortcutIntent.EXTRA_STATION_KIND).orEmpty().ifBlank { "rail" }
+            )
+            intent.removeExtra(AppShortcutIntent.EXTRA_APP_ACTION)
         }
     }
 
@@ -160,6 +187,8 @@ class MainActivity : ComponentActivity() {
                                 darkTheme = dark,
                                 dataNote = dataNote,
                                 openTripPlannerNonce = openTripPlannerNonce,
+                                pendingShortcut = pendingShortcut,
+                                onConsumeShortcut = { pendingShortcut = null },
                                 onShowOnboarding = { replayOnboarding = true }
                             )
                         }
@@ -247,6 +276,8 @@ fun MapScreen(
     darkTheme: Boolean,
     dataNote: String,
     openTripPlannerNonce: Int = 0,
+    pendingShortcut: PendingAppShortcut? = null,
+    onConsumeShortcut: () -> Unit = {},
     onShowOnboarding: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -598,6 +629,24 @@ fun MapScreen(
                             jrJob.await()
                             jrcJob.await()
                             privJob.await()
+                        }
+                        // 最新運行情報の取得後、通知バー常駐表示・遅延アラート通知・ウィジェットを自動同期
+                        val statusSnap = QuickStatusNotificationManager.collectCurrentServiceSnapshot(context, nowTime)
+                        if (preferences.quickStatusNotificationEnabled) {
+                            runCatching { QuickStatusNotificationManager.showOrUpdateQuickStatusNotification(context) }
+                        }
+                        if (preferences.delayAlertNotificationEnabled) {
+                            runCatching {
+                                QuickStatusNotificationManager.checkAndNotifyServiceDelays(
+                                    context = context,
+                                    snapshot = statusSnap,
+                                    enabled = true
+                                )
+                            }
+                        }
+                        runCatching {
+                            TransitStatusWidgetProvider.requestUpdate(context)
+                            ServiceStatusWidgetProvider.requestUpdate(context)
                         }
                     }
                     // 選択されたバス会社の車両リストを統合し、そのままGeoJSONを構築
@@ -1677,6 +1726,67 @@ fun MapScreen(
                 cachedTransitRoutes = null
                 routeOriginWaypoint = null
                 handleDestinationSearch(autoStartNav)
+            }
+
+            LaunchedEffect(preferences.quickStatusNotificationEnabled) {
+                QuickStatusNotificationManager.syncQuickStatusNotificationAsync(
+                    context = context,
+                    enabled = preferences.quickStatusNotificationEnabled
+                )
+            }
+
+            LaunchedEffect(pendingShortcut?.nonce) {
+                val sc = pendingShortcut ?: return@LaunchedEffect
+                showSettings = false
+                when (sc.action) {
+                    AppShortcutIntent.ACTION_OPEN_STATION -> {
+                        if (sc.stationName.isNotBlank()) {
+                            showPlaceSearch = false
+                            showServiceStatusBoard = false
+                            selectedStation = SelectedStation(
+                                id = sc.stationId,
+                                name = sc.stationName,
+                                lat = sc.stationLat,
+                                lon = sc.stationLon,
+                                kind = sc.stationKind
+                            )
+                            if (sc.stationLat != 0.0 || sc.stationLon != 0.0) {
+                                targetCameraPoint = Pair(sc.stationLat, sc.stationLon)
+                            }
+                        }
+                    }
+                    AppShortcutIntent.ACTION_GO_HOME -> {
+                        showPlaceSearch = false
+                        showServiceStatusBoard = false
+                        val home = DailyOfflineRepository.getHome(context)
+                        if (home != null) {
+                            launchSpotRoute(home, TravelMode.TRANSIT, autoStartNav = false)
+                        } else {
+                            showCommuteHub = true
+                        }
+                    }
+                    AppShortcutIntent.ACTION_GO_WORK -> {
+                        showPlaceSearch = false
+                        showServiceStatusBoard = false
+                        val work = DailyOfflineRepository.getWork(context)
+                        if (work != null) {
+                            launchSpotRoute(work, TravelMode.TRANSIT, autoStartNav = false)
+                        } else {
+                            showCommuteHub = true
+                        }
+                    }
+                    AppShortcutIntent.ACTION_OPEN_SERVICE_STATUS -> {
+                        showPlaceSearch = false
+                        showServiceStatusBoard = true
+                    }
+                    AppShortcutIntent.ACTION_OPEN_SEARCH -> {
+                        showServiceStatusBoard = false
+                        searchLocation = if (hasLocationPermission) lastKnownLatLon(context) else null
+                        placeSearchInitialQuery = ""
+                        showPlaceSearch = true
+                    }
+                }
+                onConsumeShortcut()
             }
 
             AnimatedVisibility(

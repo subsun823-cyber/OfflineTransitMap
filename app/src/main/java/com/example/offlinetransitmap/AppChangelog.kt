@@ -24,6 +24,27 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-11-rich-notifications-and-dual-widgets",
+            date = "2026/12/11",
+            category = ChangeCategory.FEATURE,
+            title = "通知・ホーム画面ウィジェットでできること・確認できる情報を大幅拡充",
+            summary = "①マイ駅ウィジェットを強化し、複数マイ駅の ◀/▶ 切替・次発3本（遅延分数・番線表示）・運行情報サマリー・終電カウントダウン・ナビ中のライブ案内バナー表示・「時刻表／自宅へ／運行情報／検索」1タップ起動に対応しました。②2つ目のホーム画面ウィジェット「運行情報・クイック出発」（ServiceStatusWidgetProvider）を新設し、JR東日本・JR東海・私鉄の遅延／見合わせ最大3路線と「運行一覧／自宅へ／職場へ／検索」ボタンを配置しました。③ナビ常駐通知へ進捗バー・到着予定時刻・乗車路線／番線／次ステップ展開表示と「運行情報」「アラート消音／ON」「ナビ終了」の3アクションを追加しました。④設定画面からON/OFFできる「通知バー常駐クイック確認（マイ駅次発・終電・運行情報＋更新／自宅／運行情報ボタン）」と「遅延・運転見合わせ検知通知」を新設し、各ボタンからアプリ内の該当画面へ直接遷移するディープリンクを統合しました。",
+            modifiedFiles = listOf(
+                "QuickStatusNotificationManager.kt",
+                "TransitStatusWidgetProvider.kt",
+                "ServiceStatusWidgetProvider.kt",
+                "Navigation.kt",
+                "MainActivity.kt",
+                "SettingsScreen.kt",
+                "AppSettings.kt",
+                "DailyOfflineHub.kt",
+                "AndroidManifest.xml",
+                "widget_transit_status.xml",
+                "widget_service_status.xml",
+                "NotificationAndWidgetEnhancementTest.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-11-smooth-train-nav-c1-cruise-tracking",
             date = "2026/12/11",
             category = ChangeCategory.FIX,

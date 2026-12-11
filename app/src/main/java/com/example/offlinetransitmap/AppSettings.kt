@@ -54,7 +54,11 @@ data class AppPreferences(
     val showRealtimeKeioBus: Boolean = true,
     val showRealtimeKanachuBus: Boolean = true,
     // 初回起動時の機能紹介（オンボーディング）を表示済みかどうか
-    val hasCompletedOnboarding: Boolean = false
+    val hasCompletedOnboarding: Boolean = false,
+    // 通知バーにマイ駅次発・運行情報を常駐表示するか（ユーザー任意ON/OFF）
+    val quickStatusNotificationEnabled: Boolean = false,
+    // 運行情報の遅延・運転見合わせを検知した際に通知するか
+    val delayAlertNotificationEnabled: Boolean = true
 ) {
     fun enabledRealtimeBusOperators(): Set<String> = buildSet {
         if (showRealtimeNishiTokyoBus) add(MultiBusRealtimeManager.OP_NISHITOKYO)
@@ -91,7 +95,9 @@ class AppSettings(private val storage: SharedPreferences) {
             showRealtimeNishiTokyoBus = storage.getBoolean("show_rt_bus_nishitokyo", true),
             showRealtimeKeioBus = storage.getBoolean("show_rt_bus_keio", true),
             showRealtimeKanachuBus = storage.getBoolean("show_rt_bus_kanachu", true),
-            hasCompletedOnboarding = storage.getBoolean("has_completed_onboarding", false)
+            hasCompletedOnboarding = storage.getBoolean("has_completed_onboarding", false),
+            quickStatusNotificationEnabled = storage.getBoolean("quick_status_notif_enabled", false),
+            delayAlertNotificationEnabled = storage.getBoolean("delay_alert_notif_enabled", true)
         )
     )
         private set
@@ -123,6 +129,8 @@ class AppSettings(private val storage: SharedPreferences) {
             .putBoolean("show_rt_bus_keio", preferences.showRealtimeKeioBus)
             .putBoolean("show_rt_bus_kanachu", preferences.showRealtimeKanachuBus)
             .putBoolean("has_completed_onboarding", preferences.hasCompletedOnboarding)
+            .putBoolean("quick_status_notif_enabled", preferences.quickStatusNotificationEnabled)
+            .putBoolean("delay_alert_notif_enabled", preferences.delayAlertNotificationEnabled)
             .apply()
         value = preferences
     }

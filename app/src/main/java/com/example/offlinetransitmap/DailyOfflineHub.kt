@@ -146,11 +146,13 @@ object DailyOfflineRepository {
     fun setHome(context: Context, pin: SavedSpotPin) {
         val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         sp.edit().putString(KEY_HOME, encodeSpot(pin)).apply()
+        ServiceStatusWidgetProvider.requestUpdate(context)
     }
 
     fun clearHome(context: Context) {
         val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         sp.edit().remove(KEY_HOME).apply()
+        ServiceStatusWidgetProvider.requestUpdate(context)
     }
 
     fun getWork(context: Context): SavedSpotPin? {
@@ -161,11 +163,13 @@ object DailyOfflineRepository {
     fun setWork(context: Context, pin: SavedSpotPin) {
         val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         sp.edit().putString(KEY_WORK, encodeSpot(pin)).apply()
+        ServiceStatusWidgetProvider.requestUpdate(context)
     }
 
     fun clearWork(context: Context) {
         val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         sp.edit().remove(KEY_WORK).apply()
+        ServiceStatusWidgetProvider.requestUpdate(context)
     }
 
     fun getMyStations(context: Context): List<PinnedMyStation> {
@@ -179,6 +183,9 @@ object DailyOfflineRepository {
         val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         sp.edit().putString(KEY_MY_STATIONS, encodeStations(updated)).apply()
         TransitStatusWidgetProvider.requestUpdate(context)
+        val notifOn = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+            .getBoolean("quick_status_notif_enabled", false)
+        if (notifOn) QuickStatusNotificationManager.syncQuickStatusNotificationAsync(context, true)
         return updated
     }
 
@@ -187,6 +194,9 @@ object DailyOfflineRepository {
         val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         sp.edit().putString(KEY_MY_STATIONS, encodeStations(updated)).apply()
         TransitStatusWidgetProvider.requestUpdate(context)
+        val notifOn = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+            .getBoolean("quick_status_notif_enabled", false)
+        if (notifOn) QuickStatusNotificationManager.syncQuickStatusNotificationAsync(context, true)
         return updated
     }
 
