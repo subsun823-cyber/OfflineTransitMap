@@ -177,4 +177,53 @@ class NotificationAndWidgetEnhancementTest {
         assertFalse(prefs.quickStatusNotificationEnabled)
         assertTrue(prefs.delayAlertNotificationEnabled)
     }
+
+    @Test
+    fun backgroundSchedulerSpecAdaptsToFlagsBatterySaverAndQuietHours() {
+        // 両方OFFならバックグラウンドジョブは登録しない（null）
+        assertNull(
+            TransitBackgroundScheduler.resolveBackgroundJobSpec(
+                quickStatusEnabled = false,
+                delayAlertEnabled = false,
+                batterySaverMode = false
+            )
+        )
+
+        // 遅延通知のみON: 15分周期＋オンライン時のみ実行
+        val delayOnly = TransitBackgroundScheduler.resolveBackgroundJobSpec(
+            quickStatusEnabled = false,
+            delayAlertEnabled = true,
+            batterySaverMode = false
+        )
+        assertNotNull(delayOnly)
+        assertEquals(15 * 60_000L, delayOnly!!.intervalMs)
+        assertTrue(delayOnly.requireNetwork)
+
+        // 常駐クイック通知ON: オフラインでも次発更新するため requireNetwork = false
+        val quickOn = TransitBackgroundScheduler.resolveBackgroundJobSpec(
+            quickStatusEnabled = true,
+            delayAlertEnabled = true,
+            batterySaverMode = false
+        )
+        assertNotNull(quickOn)
+        assertEquals(15 * 60_000L, quickOn!!.intervalMs)
+        assertFalse(quickOn.requireNetwork)
+
+        // 省電力モードON: 30分周期へ延長
+        val saver = TransitBackgroundScheduler.resolveBackgroundJobSpec(
+            quickStatusEnabled = false,
+            delayAlertEnabled = true,
+            batterySaverMode = true
+        )
+        assertNotNull(saver)
+        assertEquals(30 * 60_000L, saver!!.intervalMs)
+
+        // 深夜静穏ウィンドウ（01:00〜04:29）判定
+        assertFalse(TransitBackgroundScheduler.isQuietOvernightWindow(0, 59))
+        assertTrue(TransitBackgroundScheduler.isQuietOvernightWindow(1, 0))
+        assertTrue(TransitBackgroundScheduler.isQuietOvernightWindow(3, 15))
+        assertTrue(TransitBackgroundScheduler.isQuietOvernightWindow(4, 29))
+        assertFalse(TransitBackgroundScheduler.isQuietOvernightWindow(4, 30))
+        assertFalse(TransitBackgroundScheduler.isQuietOvernightWindow(19, 30))
+    }
 }

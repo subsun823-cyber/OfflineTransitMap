@@ -1728,10 +1728,20 @@ fun MapScreen(
                 handleDestinationSearch(autoStartNav)
             }
 
-            LaunchedEffect(preferences.quickStatusNotificationEnabled) {
+            LaunchedEffect(
+                preferences.quickStatusNotificationEnabled,
+                preferences.delayAlertNotificationEnabled,
+                preferences.batterySaverMode
+            ) {
                 QuickStatusNotificationManager.syncQuickStatusNotificationAsync(
                     context = context,
                     enabled = preferences.quickStatusNotificationEnabled
+                )
+                TransitBackgroundScheduler.syncSchedule(
+                    context = context,
+                    quickStatusEnabled = preferences.quickStatusNotificationEnabled,
+                    delayAlertEnabled = preferences.delayAlertNotificationEnabled,
+                    batterySaverMode = preferences.batterySaverMode
                 )
             }
 

@@ -24,6 +24,20 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-11-background-jobscheduler-notifications-and-widgets",
+            date = "2026/12/11",
+            category = ChangeCategory.FEATURE,
+            title = "アプリ終了中でも遅延通知・常駐クイック通知・ウィジェットを自動更新するバックグラウンド定期チェックを実装",
+            summary = "①Android標準の JobScheduler を用いた TransitBackgroundCheckJobService / TransitBackgroundScheduler を新設し、アプリを完全に閉じていても約15分ごと（省電力モード時は約30分ごと・深夜1:00〜4:29は自動休止）に軽量運行情報を確認して遅延・運転見合わせ通知および常駐クイック通知・ホーム画面ウィジェットを自動更新できるようにしました。②遅延通知のクールダウン履歴を SharedPreferences へ永続化し、プロセス再起動後も同一路線の重複通知を30分間抑止します。③端末再起動・アップデート後にスケジュールと常駐通知を自動復元する TransitBootReceiver を追加しました。",
+            modifiedFiles = listOf(
+                "QuickStatusNotificationManager.kt",
+                "AndroidManifest.xml",
+                "MainActivity.kt",
+                "SettingsScreen.kt",
+                "NotificationAndWidgetEnhancementTest.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-11-fix-resumed-service-misclassified-as-suspended",
             date = "2026/12/11",
             category = ChangeCategory.FIX,

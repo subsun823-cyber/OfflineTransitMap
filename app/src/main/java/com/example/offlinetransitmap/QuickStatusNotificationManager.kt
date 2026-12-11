@@ -4,11 +4,17 @@ import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PersistableBundle
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import java.time.Duration
@@ -162,6 +168,7 @@ object QuickStatusNotificationManager {
     const val ACTION_DISMISS_QUICK_NOTIF = "com.example.offlinetransitmap.ACTION_DISMISS_QUICK_NOTIF"
 
     private const val DELAY_ALERT_COOLDOWN_MS = 30 * 60_000L
+    private const val PREF_ALERT_HISTORY = "service_delay_alert_history"
     private val notifiedIssueTimestamps = ConcurrentHashMap<String, Long>()
     private val ioExecutor = Executors.newSingleThreadExecutor()
 
@@ -395,7 +402,7 @@ object QuickStatusNotificationManager {
     ) {
         if (!enabled || !hasNotificationPermission(context)) return
         val brief = summarizeServiceStatusForWidgetAndNotif(snapshot, maxIssues = 4)
-        val alertCandidates = selectNewDelayAlerts(brief.topIssues, nowMs)
+        val alertCandidates = selectNewDelayAlertsPersisted(context, brief.topIssues, nowMs)
         if (alertCandidates.isEmpty()) return
 
         ensureChannels(context)
@@ -434,6 +441,41 @@ object QuickStatusNotificationManager {
         runCatching {
             context.getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID_DELAY_ALERT, notif)
         }
+    }
+
+    /**
+     * プロセス終了・再起動後（JobService 実行時）でも同一路線を30分間重複通知しないよう
+     * SharedPreferences へ永続化してクールダウンを管理する。
+     */
+    private fun selectNewDelayAlertsPersisted(
+        context: Context,
+        issues: List<ServiceIssueBrief>,
+        nowMs: Long
+    ): List<ServiceIssueBrief> {
+        val sp = context.getSharedPreferences(PREF_ALERT_HISTORY, Context.MODE_PRIVATE)
+        val editor = sp.edit()
+        var dirty = false
+        val newlyDetected = ArrayList<ServiceIssueBrief>()
+        for (issue in issues) {
+            if (issue.statusKind != "suspend" && !issue.hasConcreteReason) continue
+            val key = "${issue.lineName}|${issue.statusKind}"
+            val lastMs = maxOf(notifiedIssueTimestamps[key] ?: 0L, sp.getLong(key, 0L))
+            if (lastMs == 0L || (nowMs - lastMs) >= DELAY_ALERT_COOLDOWN_MS) {
+                notifiedIssueTimestamps[key] = nowMs
+                editor.putLong(key, nowMs)
+                dirty = true
+                newlyDetected.add(issue)
+            }
+        }
+        // 24時間以上前の古い履歴キーを掃除して肥大化を防止
+        if (dirty) {
+            for ((k, v) in sp.all) {
+                val ts = (v as? Long) ?: continue
+                if (nowMs - ts > 24 * 60 * 60_000L) editor.remove(k)
+            }
+            editor.apply()
+        }
+        return newlyDetected
     }
 
     internal fun selectNewDelayAlerts(
@@ -488,6 +530,7 @@ class QuickStatusActionReceiver : BroadcastReceiver() {
                         val sp = appCtx.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
                         sp.edit().putBoolean("quick_status_notif_enabled", false).apply()
                         QuickStatusNotificationManager.dismissQuickStatusNotification(appCtx)
+                        TransitBackgroundScheduler.syncFromStoredSettings(appCtx)
                     }
                 }
             } finally {
@@ -498,5 +541,169 @@ class QuickStatusActionReceiver : BroadcastReceiver() {
 
     companion object {
         private val actionExecutor = Executors.newSingleThreadExecutor()
+    }
+}
+
+internal data class BackgroundJobSpec(
+    val intervalMs: Long,
+    val flexMs: Long,
+    val requireNetwork: Boolean
+)
+
+/**
+ * アプリ終了中でも遅延・見合わせ検知通知および常駐クイック通知／ウィジェット定期更新を実行する
+ * Android標準 JobScheduler 管理オブジェクト。
+ */
+object TransitBackgroundScheduler {
+    const val JOB_ID = 4101
+    private const val EXTRA_SPEC_SIG = "spec_sig"
+    private const val NORMAL_INTERVAL_MS = 15 * 60_000L
+    private const val NORMAL_FLEX_MS = 5 * 60_000L
+    private const val SAVER_INTERVAL_MS = 30 * 60_000L
+    private const val SAVER_FLEX_MS = 10 * 60_000L
+
+    internal fun resolveBackgroundJobSpec(
+        quickStatusEnabled: Boolean,
+        delayAlertEnabled: Boolean,
+        batterySaverMode: Boolean
+    ): BackgroundJobSpec? {
+        if (!quickStatusEnabled && !delayAlertEnabled) return null
+        val intervalMs = if (batterySaverMode) SAVER_INTERVAL_MS else NORMAL_INTERVAL_MS
+        val flexMs = if (batterySaverMode) SAVER_FLEX_MS else NORMAL_FLEX_MS
+        // 常駐クイック通知がONならオフラインでも次発時刻を更新するため NETWORK_TYPE_NONE、
+        // 遅延通知のみONならオンライン時だけOSに起こしてもらう（省電力）
+        val requireNetwork = !quickStatusEnabled
+        return BackgroundJobSpec(
+            intervalMs = intervalMs,
+            flexMs = flexMs,
+            requireNetwork = requireNetwork
+        )
+    }
+
+    /** 深夜帯（01:00〜04:29）は通常ダイヤ運行外のためバックグラウンド通信をスキップして電池を温存 */
+    internal fun isQuietOvernightWindow(hour: Int, minute: Int): Boolean {
+        val totalMin = hour * 60 + minute
+        return totalMin in (1 * 60)..(4 * 60 + 29)
+    }
+
+    fun syncFromStoredSettings(context: Context) {
+        val sp = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+        val quickOn = sp.getBoolean("quick_status_notif_enabled", false)
+        val delayOn = sp.getBoolean("delay_alert_notif_enabled", true)
+        val saverOn = sp.getBoolean("battery_saver_mode", false)
+        syncSchedule(context, quickOn, delayOn, saverOn)
+    }
+
+    fun syncSchedule(
+        context: Context,
+        quickStatusEnabled: Boolean,
+        delayAlertEnabled: Boolean,
+        batterySaverMode: Boolean
+    ) {
+        val appCtx = context.applicationContext
+        val scheduler = appCtx.getSystemService(JobScheduler::class.java) ?: return
+        val spec = resolveBackgroundJobSpec(quickStatusEnabled, delayAlertEnabled, batterySaverMode)
+        if (spec == null) {
+            runCatching { scheduler.cancel(JOB_ID) }
+            return
+        }
+
+        val sig = "${spec.intervalMs}|${spec.requireNetwork}"
+        val existing = runCatching { scheduler.getPendingJob(JOB_ID) }.getOrNull()
+        if (existing != null && existing.extras.getString(EXTRA_SPEC_SIG) == sig) {
+            return
+        }
+
+        val extras = PersistableBundle().apply { putString(EXTRA_SPEC_SIG, sig) }
+        val networkType = if (spec.requireNetwork) JobInfo.NETWORK_TYPE_ANY else JobInfo.NETWORK_TYPE_NONE
+        val info = JobInfo.Builder(JOB_ID, ComponentName(appCtx, TransitBackgroundCheckJobService::class.java))
+            .setPeriodic(spec.intervalMs, spec.flexMs)
+            .setRequiredNetworkType(networkType)
+            .setPersisted(true)
+            .setExtras(extras)
+            .build()
+        runCatching { scheduler.schedule(info) }
+    }
+}
+
+/**
+ * アプリを閉じていても OS から約15分ごと（省電力モード時は約30分ごと）に起動され、
+ * 軽量運行情報の取得・遅延／見合わせ検知通知・常駐クイック通知＆ウィジェット同期を行う JobService。
+ */
+class TransitBackgroundCheckJobService : JobService() {
+
+    @Volatile
+    private var cancelled = false
+
+    override fun onStartJob(params: JobParameters): Boolean {
+        cancelled = false
+        val appCtx = applicationContext
+        jobExecutor.execute {
+            try {
+                val sp = appCtx.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+                val quickOn = sp.getBoolean("quick_status_notif_enabled", false)
+                val delayOn = sp.getBoolean("delay_alert_notif_enabled", true)
+                if (!quickOn && !delayOn) {
+                    TransitBackgroundScheduler.syncSchedule(appCtx, false, false, false)
+                    return@execute
+                }
+
+                val now = LocalDateTime.now()
+                val quietNight = TransitBackgroundScheduler.isQuietOvernightWindow(now.hour, now.minute)
+
+                if (!quietNight && !cancelled && !NetworkStatusHelper.isOffline(appCtx)) {
+                    QuickStatusNotificationManager.refreshLiveFeedsLight(appCtx, forceRefresh = false)
+                }
+                if (cancelled) return@execute
+
+                if (delayOn && !quietNight) {
+                    val snap = QuickStatusNotificationManager.collectCurrentServiceSnapshot(appCtx, now)
+                    QuickStatusNotificationManager.checkAndNotifyServiceDelays(
+                        context = appCtx,
+                        snapshot = snap,
+                        enabled = true
+                    )
+                }
+
+                if (quickOn) {
+                    QuickStatusNotificationManager.showOrUpdateQuickStatusNotification(appCtx)
+                }
+
+                if (!quietNight || quickOn) {
+                    TransitStatusWidgetProvider.requestUpdate(appCtx, fetchLive = false)
+                    ServiceStatusWidgetProvider.requestUpdate(appCtx, fetchLive = false)
+                }
+            } catch (_: Throwable) {
+                // バックグラウンド実行時の予期せぬ例外でOSリトライループにならないよう安全に吸収
+            } finally {
+                runCatching { jobFinished(params, false) }
+            }
+        }
+        return true
+    }
+
+    override fun onStopJob(params: JobParameters): Boolean {
+        cancelled = true
+        return true
+    }
+
+    companion object {
+        private val jobExecutor = Executors.newSingleThreadExecutor()
+    }
+}
+
+/**
+ * 端末再起動・アプリアップデート後にバックグラウンド定期チェックおよび常駐通知を自動復元するレシーバ
+ */
+class TransitBootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action ?: return
+        if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val appCtx = context.applicationContext
+        TransitBackgroundScheduler.syncFromStoredSettings(appCtx)
+        val sp = appCtx.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+        if (sp.getBoolean("quick_status_notif_enabled", false)) {
+            QuickStatusNotificationManager.syncQuickStatusNotificationAsync(appCtx, true)
+        }
     }
 }

@@ -649,7 +649,7 @@ fun SettingsScreen(
                 SettingsGroup("通知・ウィジェット") {
                     SettingSwitch(
                         "通知バーにマイ駅・運行情報を常駐表示",
-                        "次発電車・終電・運行情報を通知バーから確認でき、更新・自宅検索・運行情報へ1タップ移動できます",
+                        "アプリを閉じていても次発・終電・運行情報を定期更新（約15分ごと／省電力時は約30分ごと）し、更新・自宅検索・運行情報へ1タップ移動できます",
                         preferences.quickStatusNotificationEnabled
                     ) { enabled ->
                         if (enabled && !QuickStatusNotificationManager.hasNotificationPermission(context)) {
@@ -659,16 +659,28 @@ fun SettingsScreen(
                         } else {
                             onChange(preferences.copy(quickStatusNotificationEnabled = enabled))
                             QuickStatusNotificationManager.syncQuickStatusNotificationAsync(context, enabled)
+                            TransitBackgroundScheduler.syncSchedule(
+                                context = context,
+                                quickStatusEnabled = enabled,
+                                delayAlertEnabled = preferences.delayAlertNotificationEnabled,
+                                batterySaverMode = preferences.batterySaverMode
+                            )
                         }
                     }
 
                     HorizontalDivider()
                     SettingSwitch(
-                        "遅延・運転見合わせを通知",
-                        "運転見合わせや明確な遅延を検知したときに通知でお知らせします（同一路線は30分間再通知しません）",
+                        "遅延・運転見合わせを自動通知",
+                        "アプリを閉じていても約15分ごと（省電力時は約30分ごと・深夜1:00〜4:29除く）に運行情報を確認し、見合わせや遅延を検知すると通知します",
                         preferences.delayAlertNotificationEnabled
                     ) { enabled ->
                         onChange(preferences.copy(delayAlertNotificationEnabled = enabled))
+                        TransitBackgroundScheduler.syncSchedule(
+                            context = context,
+                            quickStatusEnabled = preferences.quickStatusNotificationEnabled,
+                            delayAlertEnabled = enabled,
+                            batterySaverMode = preferences.batterySaverMode
+                        )
                     }
 
                     Spacer(Modifier.height(10.dp))
