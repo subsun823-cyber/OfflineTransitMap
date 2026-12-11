@@ -167,9 +167,19 @@ object QuickStatusNotificationManager {
     const val ACTION_REFRESH_QUICK_NOTIF = "com.example.offlinetransitmap.ACTION_REFRESH_QUICK_NOTIF"
     const val ACTION_DISMISS_QUICK_NOTIF = "com.example.offlinetransitmap.ACTION_DISMISS_QUICK_NOTIF"
 
-    private const val DELAY_ALERT_COOLDOWN_MS = 30 * 60_000L
-    private const val PREF_ALERT_HISTORY = "service_delay_alert_history"
+    private const val SAME_INCIDENT_COOLDOWN_MS = 6 * 60 * 60_000L   // 同一路線・同一内容の事象は6時間再通知しない
+    private const val SAME_LINE_COOLDOWN_MS = 2 * 60 * 60_000L       // 同一路線・同種別（遅延継続など）は2時間再通知しない
+    private const val GLOBAL_DELAY_COOLDOWN_MS = 45 * 60_000L        // 運転見合わせ以外の遅延通知は全体で最低45分あける
+    private const val PREF_ALERT_HISTORY = "service_delay_alert_history_v2"
+    private const val KEY_LAST_GLOBAL_DELAY_MS = "__last_global_delay_ms__"
+    private const val KEY_LAST_ALERT_SIG = "__last_alert_sig__"
+    private const val KEY_LAST_ALERT_SIG_MS = "__last_alert_sig_ms__"
+    private val alertLock = Any()
     private val notifiedIssueTimestamps = ConcurrentHashMap<String, Long>()
+    @Volatile
+    private var lastGlobalDelayAlertMs: Long = 0L
+    @Volatile
+    private var lastQuickNotifContentSig: String = ""
     private val ioExecutor = Executors.newSingleThreadExecutor()
 
     fun hasNotificationPermission(context: Context): Boolean {
@@ -259,11 +269,11 @@ object QuickStatusNotificationManager {
             return
         }
         ioExecutor.execute {
-            runCatching { showOrUpdateQuickStatusNotification(appCtx) }
+            runCatching { showOrUpdateQuickStatusNotification(appCtx, forceNotify = true) }
         }
     }
 
-    fun showOrUpdateQuickStatusNotification(context: Context) {
+    fun showOrUpdateQuickStatusNotification(context: Context, forceNotify: Boolean = false) {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
         val now = LocalDateTime.now()
@@ -365,6 +375,12 @@ object QuickStatusNotificationManager {
             AppShortcutIntent.buildActionIntent(context, AppShortcutIntent.ACTION_OPEN_SERVICE_STATUS)
         )
 
+        val contentSig = "$title|$summaryText|$bigLines|${brief.badgeText}"
+        if (!forceNotify && contentSig == lastQuickNotifContentSig) {
+            return
+        }
+        lastQuickNotifContentSig = contentSig
+
         val notif = NotificationCompat.Builder(context, CHANNEL_QUICK_STATUS)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
@@ -386,13 +402,14 @@ object QuickStatusNotificationManager {
     }
 
     fun dismissQuickStatusNotification(context: Context) {
+        lastQuickNotifContentSig = ""
         runCatching {
             context.getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID_QUICK_STATUS)
         }
     }
 
     /**
-     * 新たな運転見合わせ・明確な遅延を検知した際、重複スパムを防ぎつつ1件にまとめて通知する
+     * 新たな運転見合わせ・明確な遅延を検知した際、同一事象・同一内容の再通知を徹底抑止しつつ1件にまとめて通知する
      */
     internal fun checkAndNotifyServiceDelays(
         context: Context,
@@ -401,51 +418,114 @@ object QuickStatusNotificationManager {
         nowMs: Long = System.currentTimeMillis()
     ) {
         if (!enabled || !hasNotificationPermission(context)) return
-        val brief = summarizeServiceStatusForWidgetAndNotif(snapshot, maxIssues = 4)
-        val alertCandidates = selectNewDelayAlertsPersisted(context, brief.topIssues, nowMs)
-        if (alertCandidates.isEmpty()) return
+        synchronized(alertLock) {
+            val brief = summarizeServiceStatusForWidgetAndNotif(snapshot, maxIssues = 4)
+            val alertCandidates = selectNewDelayAlertsPersisted(context, brief.topIssues, nowMs)
+            if (alertCandidates.isEmpty()) return
 
-        ensureChannels(context)
-        val first = alertCandidates.first()
-        val title = if (alertCandidates.size == 1) {
-            "${first.lineName}：${first.statusLabel}"
-        } else {
-            "${first.lineName}ほか${alertCandidates.size}路線で${if (brief.suspendedCount > 0) "運転見合わせ・遅延" else "遅延"}"
-        }
-        val body = alertCandidates.joinToString("\n") { issue ->
-            "${issue.lineName}（${issue.statusLabel}）：${issue.detailText.take(68)}"
-        }
+            ensureChannels(context)
+            val first = alertCandidates.first()
+            val hasSuspendCandidate = alertCandidates.any { it.statusKind == "suspend" }
+            val title = if (alertCandidates.size == 1) {
+                "${first.lineName}：${first.statusLabel}"
+            } else {
+                "${first.lineName}ほか${alertCandidates.size}路線で${if (hasSuspendCandidate) "運転見合わせ・遅延" else "遅延"}"
+            }
+            val body = alertCandidates.joinToString("\n") { issue ->
+                "${issue.lineName}（${issue.statusLabel}）：${issue.detailText.take(68)}"
+            }
 
-        val statusPi = AppShortcutIntent.buildPendingIntent(
-            context,
-            2201,
-            AppShortcutIntent.buildActionIntent(context, AppShortcutIntent.ACTION_OPEN_SERVICE_STATUS)
-        )
-        val homePi = AppShortcutIntent.buildPendingIntent(
-            context,
-            2202,
-            AppShortcutIntent.buildActionIntent(context, AppShortcutIntent.ACTION_GO_HOME)
-        )
+            // 直近と完全に同一の通知文面（数字・時刻揺れ除く）は絶対に再投稿しない
+            val payloadSig = normalizeAlertTextForFingerprint("$title|$body")
+            val sp = context.getSharedPreferences(PREF_ALERT_HISTORY, Context.MODE_PRIVATE)
+            val prevSig = sp.getString(KEY_LAST_ALERT_SIG, null)
+            val prevSigMs = sp.getLong(KEY_LAST_ALERT_SIG_MS, 0L)
+            if (prevSig == payloadSig && (nowMs - prevSigMs) < SAME_INCIDENT_COOLDOWN_MS) {
+                return
+            }
+            sp.edit()
+                .putString(KEY_LAST_ALERT_SIG, payloadSig)
+                .putLong(KEY_LAST_ALERT_SIG_MS, nowMs)
+                .apply()
 
-        val notif = NotificationCompat.Builder(context, CHANNEL_DELAY_ALERT)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title)
-            .setContentText(first.detailText.take(68))
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setAutoCancel(true)
-            .setContentIntent(statusPi)
-            .addAction(0, "運行情報を見る", statusPi)
-            .addAction(0, "自宅へ迂回検索", homePi)
-            .build()
+            val statusPi = AppShortcutIntent.buildPendingIntent(
+                context,
+                2201,
+                AppShortcutIntent.buildActionIntent(context, AppShortcutIntent.ACTION_OPEN_SERVICE_STATUS)
+            )
+            val homePi = AppShortcutIntent.buildPendingIntent(
+                context,
+                2202,
+                AppShortcutIntent.buildActionIntent(context, AppShortcutIntent.ACTION_GO_HOME)
+            )
 
-        runCatching {
-            context.getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID_DELAY_ALERT, notif)
+            val notif = NotificationCompat.Builder(context, CHANNEL_DELAY_ALERT)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(title)
+                .setContentText(first.detailText.take(68))
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(true)
+                .setContentIntent(statusPi)
+                .addAction(0, "運行情報を見る", statusPi)
+                .addAction(0, "自宅へ迂回検索", homePi)
+                .build()
+
+            runCatching {
+                context.getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID_DELAY_ALERT, notif)
+            }
         }
     }
 
+    internal fun normalizeLineKeyForAlert(lineName: String): String =
+        lineName
+            .replace(" ", "")
+            .replace("　", "")
+            .replace(Regex("（[^）]*）|\\([^)]*\\)"), "")
+            .removeSuffix("電車")
+            .trim()
+
     /**
-     * プロセス終了・再起動後（JobService 実行時）でも同一路線を30分間重複通知しないよう
-     * SharedPreferences へ永続化してクールダウンを管理する。
+     * 時刻表記や遅れ分数の微小変化（「19時15分」「約5分」→「約6分」等）を取り除き、
+     * 同じ事故・トラブルの継続を同一フィンガープリントへ正規化する。
+     */
+    internal fun normalizeAlertTextForFingerprint(text: String): String =
+        text
+            .replace(" ", "")
+            .replace("　", "")
+            .replace("\n", "")
+            .replace(Regex("[0-9０-９]{1,2}時[0-9０-９]{1,2}分(?:ごろ|頃|現在)?"), "")
+            .replace(Regex("[0-9０-９]{1,2}:[0-9０-９]{2}"), "")
+            .replace(Regex("約?[0-9０-９]+分"), "")
+            .replace(Regex("[0-9０-９]+本"), "")
+            .replace(Regex("[、。・.,!！?？「」『』（）()\\[\\]]"), "")
+            .take(48)
+
+    internal fun buildIncidentKey(issue: ServiceIssueBrief): String {
+        val lineKey = normalizeLineKeyForAlert(issue.lineName)
+        val fp = normalizeAlertTextForFingerprint(issue.detailText)
+        return "inc|$lineKey|${issue.statusKind}|$fp"
+    }
+
+    internal fun buildLineStatusKey(issue: ServiceIssueBrief): String {
+        val lineKey = normalizeLineKeyForAlert(issue.lineName)
+        return "line|$lineKey|${issue.statusKind}"
+    }
+
+    private fun isAlertWorthyIssue(issue: ServiceIssueBrief): Boolean {
+        if (issue.statusKind != "suspend" && !issue.hasConcreteReason) return false
+        // すでに運転再開済みの残遅延は新規アラート通知として繰り返さない
+        if (issue.statusKind != "suspend" &&
+            ServiceStatusTextClassifier.isResumedWithoutOngoingSuspension(issue.detailText)
+        ) {
+            return false
+        }
+        return true
+    }
+
+    /**
+     * プロセス終了・再起動後（JobService 実行時）でも同一事象を6時間・同一路線同種別を2時間・
+     * 遅延全体の連続通知を45分間しっかり抑止するよう SharedPreferences へ永続化して判定する。
      */
     private fun selectNewDelayAlertsPersisted(
         context: Context,
@@ -453,28 +533,46 @@ object QuickStatusNotificationManager {
         nowMs: Long
     ): List<ServiceIssueBrief> {
         val sp = context.getSharedPreferences(PREF_ALERT_HISTORY, Context.MODE_PRIVATE)
-        val editor = sp.edit()
-        var dirty = false
+        val lastGlobalMs = maxOf(lastGlobalDelayAlertMs, sp.getLong(KEY_LAST_GLOBAL_DELAY_MS, 0L))
         val newlyDetected = ArrayList<ServiceIssueBrief>()
+        var hasNewSuspend = false
+
         for (issue in issues) {
-            if (issue.statusKind != "suspend" && !issue.hasConcreteReason) continue
-            val key = "${issue.lineName}|${issue.statusKind}"
-            val lastMs = maxOf(notifiedIssueTimestamps[key] ?: 0L, sp.getLong(key, 0L))
-            if (lastMs == 0L || (nowMs - lastMs) >= DELAY_ALERT_COOLDOWN_MS) {
-                notifiedIssueTimestamps[key] = nowMs
-                editor.putLong(key, nowMs)
-                dirty = true
-                newlyDetected.add(issue)
-            }
+            if (!isAlertWorthyIssue(issue)) continue
+            val incKey = buildIncidentKey(issue)
+            val lineKey = buildLineStatusKey(issue)
+            val lastIncMs = maxOf(notifiedIssueTimestamps[incKey] ?: 0L, sp.getLong(incKey, 0L))
+            val lastLineMs = maxOf(notifiedIssueTimestamps[lineKey] ?: 0L, sp.getLong(lineKey, 0L))
+            if (lastIncMs > 0L && (nowMs - lastIncMs) < SAME_INCIDENT_COOLDOWN_MS) continue
+            if (lastLineMs > 0L && (nowMs - lastLineMs) < SAME_LINE_COOLDOWN_MS) continue
+            if (issue.statusKind == "suspend") hasNewSuspend = true
+            newlyDetected.add(issue)
         }
+
+        if (newlyDetected.isEmpty()) return emptyList()
+        // 新規の運転見合わせがない場合、遅延全体の通知は最低45分間隔をあける
+        if (!hasNewSuspend && lastGlobalMs > 0L && (nowMs - lastGlobalMs) < GLOBAL_DELAY_COOLDOWN_MS) {
+            return emptyList()
+        }
+
+        val editor = sp.edit()
+        for (issue in newlyDetected) {
+            val incKey = buildIncidentKey(issue)
+            val lineKey = buildLineStatusKey(issue)
+            notifiedIssueTimestamps[incKey] = nowMs
+            notifiedIssueTimestamps[lineKey] = nowMs
+            editor.putLong(incKey, nowMs)
+            editor.putLong(lineKey, nowMs)
+        }
+        lastGlobalDelayAlertMs = nowMs
+        editor.putLong(KEY_LAST_GLOBAL_DELAY_MS, nowMs)
         // 24時間以上前の古い履歴キーを掃除して肥大化を防止
-        if (dirty) {
-            for ((k, v) in sp.all) {
-                val ts = (v as? Long) ?: continue
-                if (nowMs - ts > 24 * 60 * 60_000L) editor.remove(k)
-            }
-            editor.apply()
+        for ((k, v) in sp.all) {
+            if (k == KEY_LAST_GLOBAL_DELAY_MS || k == KEY_LAST_ALERT_SIG || k == KEY_LAST_ALERT_SIG_MS) continue
+            val ts = (v as? Long) ?: continue
+            if (nowMs - ts > 24 * 60 * 60_000L) editor.remove(k)
         }
+        editor.apply()
         return newlyDetected
     }
 
@@ -483,20 +581,34 @@ object QuickStatusNotificationManager {
         nowMs: Long
     ): List<ServiceIssueBrief> {
         val newlyDetected = ArrayList<ServiceIssueBrief>()
+        var hasNewSuspend = false
         for (issue in issues) {
-            if (issue.statusKind != "suspend" && !issue.hasConcreteReason) continue
-            val key = "${issue.lineName}|${issue.statusKind}"
-            val lastMs = notifiedIssueTimestamps[key]
-            if (lastMs == null || (nowMs - lastMs) >= DELAY_ALERT_COOLDOWN_MS) {
-                notifiedIssueTimestamps[key] = nowMs
-                newlyDetected.add(issue)
-            }
+            if (!isAlertWorthyIssue(issue)) continue
+            val incKey = buildIncidentKey(issue)
+            val lineKey = buildLineStatusKey(issue)
+            val lastIncMs = notifiedIssueTimestamps[incKey] ?: 0L
+            val lastLineMs = notifiedIssueTimestamps[lineKey] ?: 0L
+            if (lastIncMs > 0L && (nowMs - lastIncMs) < SAME_INCIDENT_COOLDOWN_MS) continue
+            if (lastLineMs > 0L && (nowMs - lastLineMs) < SAME_LINE_COOLDOWN_MS) continue
+            if (issue.statusKind == "suspend") hasNewSuspend = true
+            newlyDetected.add(issue)
         }
+        if (newlyDetected.isEmpty()) return emptyList()
+        if (!hasNewSuspend && lastGlobalDelayAlertMs > 0L && (nowMs - lastGlobalDelayAlertMs) < GLOBAL_DELAY_COOLDOWN_MS) {
+            return emptyList()
+        }
+        for (issue in newlyDetected) {
+            notifiedIssueTimestamps[buildIncidentKey(issue)] = nowMs
+            notifiedIssueTimestamps[buildLineStatusKey(issue)] = nowMs
+        }
+        lastGlobalDelayAlertMs = nowMs
         return newlyDetected
     }
 
     internal fun resetAlertCooldownsForTest() {
         notifiedIssueTimestamps.clear()
+        lastGlobalDelayAlertMs = 0L
+        lastQuickNotifContentSig = ""
     }
 
     internal fun formatQuickDepartureLine(dep: Departure, now: LocalDateTime): String {
@@ -522,7 +634,7 @@ class QuickStatusActionReceiver : BroadcastReceiver() {
                 when (action) {
                     QuickStatusNotificationManager.ACTION_REFRESH_QUICK_NOTIF -> {
                         QuickStatusNotificationManager.refreshLiveFeedsLight(appCtx, forceRefresh = true)
-                        QuickStatusNotificationManager.showOrUpdateQuickStatusNotification(appCtx)
+                        QuickStatusNotificationManager.showOrUpdateQuickStatusNotification(appCtx, forceNotify = true)
                         TransitStatusWidgetProvider.requestUpdate(appCtx)
                         ServiceStatusWidgetProvider.requestUpdate(appCtx)
                     }

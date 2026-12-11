@@ -66,22 +66,60 @@ class NotificationAndWidgetEnhancementTest {
     @Test
     fun delayAlertCooldownPreventsDuplicateSpamAndSkipsGenericDelays() {
         QuickStatusNotificationManager.resetAlertCooldownsForTest()
-        val issues = listOf(
-            ServiceIssueBrief("中央線快速", "JR東日本", "delay", "遅延", "信号確認の影響で遅れ", hasConcreteReason = true),
-            ServiceIssueBrief("南武線", "JR東日本", "delay", "遅延", "一部列車に遅れ", hasConcreteReason = false)
+        val chuoDelay1 = ServiceIssueBrief(
+            "中央線快速",
+            "JR東日本",
+            "delay",
+            "遅延",
+            "19時10分現在、信号確認の影響で一部列車に約10分の遅れ",
+            hasConcreteReason = true
+        )
+        val chuoDelaySlightlyUpdated = ServiceIssueBrief(
+            "中央線快速電車",
+            "JR東日本",
+            "delay",
+            "遅延",
+            "19時25分現在、信号確認の影響で一部列車に約12分の遅れ",
+            hasConcreteReason = true
+        )
+        val genericDelay = ServiceIssueBrief("南武線", "JR東日本", "delay", "遅延", "一部列車に遅れ", hasConcreteReason = false)
+        val resumedDelay = ServiceIssueBrief(
+            "京王線",
+            "京王電鉄",
+            "delay",
+            "遅延",
+            "人身事故の影響で運転を見合わせていましたが、19時15分ごろに再開いたしました。一部列車に遅れがでています。",
+            hasConcreteReason = true
         )
         val t0 = 1_700_000_000_000L
-        val first = QuickStatusNotificationManager.selectNewDelayAlerts(issues, t0)
+
+        // 初回: 中央線快速のみ通知（理由なし遅延・再開済み残遅延は除外）
+        val first = QuickStatusNotificationManager.selectNewDelayAlerts(listOf(chuoDelay1, genericDelay, resumedDelay), t0)
         assertEquals(1, first.size)
         assertEquals("中央線快速", first[0].lineName)
 
-        // 10分後はクールダウン中のため再通知しない
-        val second = QuickStatusNotificationManager.selectNewDelayAlerts(issues, t0 + 10 * 60_000L)
+        // 35分後・時刻や分数が僅かに変わった同一事象＋路線名表記揺れ → 6時間抑止で絶対に再通知しない
+        val second = QuickStatusNotificationManager.selectNewDelayAlerts(listOf(chuoDelaySlightlyUpdated), t0 + 35 * 60_000L)
         assertTrue(second.isEmpty())
 
-        // 31分後は再通知可能
-        val third = QuickStatusNotificationManager.selectNewDelayAlerts(issues, t0 + 31 * 60_000L)
-        assertEquals(1, third.size)
+        // 3時間後も同じ事象なら再通知しない
+        val third = QuickStatusNotificationManager.selectNewDelayAlerts(listOf(chuoDelaySlightlyUpdated), t0 + 3 * 60 * 60_000L)
+        assertTrue(third.isEmpty())
+
+        // 15分後に別路線の「通常遅延」が来ても全体45分スロットルで連続通知しない
+        val otherLineDelay = ServiceIssueBrief("横浜線", "JR東日本", "delay", "遅延", "急病人救護の影響で遅れ", hasConcreteReason = true)
+        val tooSoonOtherDelay = QuickStatusNotificationManager.selectNewDelayAlerts(listOf(otherLineDelay), t0 + 15 * 60_000L)
+        assertTrue(tooSoonOtherDelay.isEmpty())
+
+        // ただし「運転見合わせ」への新規発生・深刻化は即座に通知可能
+        val urgentSuspend = ServiceIssueBrief("中央線快速", "JR東日本", "suspend", "運転見合わせ", "人身事故の影響で運転を見合わせています", hasConcreteReason = true)
+        val urgent = QuickStatusNotificationManager.selectNewDelayAlerts(listOf(urgentSuspend), t0 + 20 * 60_000L)
+        assertEquals(1, urgent.size)
+        assertEquals("suspend", urgent[0].statusKind)
+
+        // 6時間以上経過後は新規インシデントとして再通知可能
+        val after6h = QuickStatusNotificationManager.selectNewDelayAlerts(listOf(chuoDelay1), t0 + 6 * 60 * 60_000L + 60_000L)
+        assertEquals(1, after6h.size)
     }
 
     @Test

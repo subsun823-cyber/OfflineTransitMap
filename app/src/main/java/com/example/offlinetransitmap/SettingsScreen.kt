@@ -692,7 +692,7 @@ fun SettingsScreen(
                                 withContext(Dispatchers.IO) {
                                     QuickStatusNotificationManager.refreshLiveFeedsLight(context, forceRefresh = true)
                                     if (preferences.quickStatusNotificationEnabled) {
-                                        QuickStatusNotificationManager.showOrUpdateQuickStatusNotification(context)
+                                        QuickStatusNotificationManager.showOrUpdateQuickStatusNotification(context, forceNotify = true)
                                     }
                                     TransitStatusWidgetProvider.requestUpdate(context, fetchLive = false)
                                     ServiceStatusWidgetProvider.requestUpdate(context, fetchLive = false)

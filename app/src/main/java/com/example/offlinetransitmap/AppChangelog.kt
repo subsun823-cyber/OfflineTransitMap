@@ -24,6 +24,18 @@ object AppChangelog {
 
     val entries: List<AppChangeEntry> = listOf(
         AppChangeEntry(
+            id = "2026-12-11-strict-notification-deduplication",
+            date = "2026/12/11",
+            category = ChangeCategory.FIX,
+            title = "同じ内容の遅延・運行情報通知が繰り返し届く問題を見直し（多層重複抑止を導入）",
+            summary = "①遅延通知のクールダウンが30分かつ本文一致チェックなしだったため、同じ遅延が継続している間に30分ごと・表記揺れや分数変化のたびに何度も再通知されていた問題を修正しました。②路線名（末尾「電車」や括弧除去）と本文（時刻表記・遅れ分数を除外）から事象フィンガープリントを生成し、同一事象は6時間・同一路線同種別は2時間再通知しない設計へ改めました。③すでに運転再開済みの残遅延を新規アラート対象から除外し、運転見合わせ以外の遅延通知には全体45分スロットルと直近本文シグネチャ照合・排他ロックを追加しました。④常駐クイック通知も内容無変化時の不要な再投稿を抑止しました。",
+            modifiedFiles = listOf(
+                "QuickStatusNotificationManager.kt",
+                "SettingsScreen.kt",
+                "NotificationAndWidgetEnhancementTest.kt"
+            )
+        ),
+        AppChangeEntry(
             id = "2026-12-11-background-jobscheduler-notifications-and-widgets",
             date = "2026/12/11",
             category = ChangeCategory.FEATURE,
